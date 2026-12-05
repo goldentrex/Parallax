@@ -28,6 +28,10 @@ final class HandoffViewModel: ObservableObject {
     @Published var serverBaseURL: String {
         didSet {
             UserDefaults.standard.set(serverBaseURL, forKey: Self.serverURLKey)
+            if serverBaseURL != oldValue {
+                serverHealth = nil
+                serverHealthError = nil
+            }
         }
     }
     @Published var serverHealth: HealthResponse?
@@ -45,6 +49,7 @@ final class HandoffViewModel: ObservableObject {
     private let apiClient = ParallaxAPIClient()
 
     private var geminiTask: Task<Void, Never>?
+    private var healthTask: Task<Void, Never>?
     private var cancellables = Set<AnyCancellable>()
     private var wasAligned: Bool = false
 
@@ -372,16 +377,25 @@ final class HandoffViewModel: ObservableObject {
     // MARK: - Server Health & Save Photo
 
     func pingServerHealth() {
+        healthTask?.cancel()
         isCheckingHealth = true
         serverHealthError = nil
         let url = serverBaseURL
-        Task { [weak self] in
+        healthTask = Task { [weak self] in
             guard let self else { return }
             do {
                 let health = try await apiClient.checkHealth(baseURLString: url)
+                guard !Task.isCancelled else { return }
                 self.serverHealth = health
                 self.isCheckingHealth = false
+            } catch let apiErr as ParallaxAPIError {
+                guard !Task.isCancelled else { return }
+                if case .cancelled = apiErr { return }
+                self.serverHealth = nil
+                self.serverHealthError = apiErr.localizedDescription
+                self.isCheckingHealth = false
             } catch {
+                guard !Task.isCancelled else { return }
                 self.serverHealth = nil
                 self.serverHealthError = error.localizedDescription
                 self.isCheckingHealth = false

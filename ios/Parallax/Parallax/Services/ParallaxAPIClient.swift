@@ -57,6 +57,8 @@ final class ParallaxAPIClient: Sendable {
             throw err
         } catch is CancellationError {
             throw ParallaxAPIError.cancelled
+        } catch let urlErr as URLError where urlErr.code == .cancelled {
+            throw ParallaxAPIError.cancelled
         } catch {
             throw ParallaxAPIError.networkError(error)
         }
@@ -143,13 +145,20 @@ final class ParallaxAPIClient: Sendable {
 
         do {
             let (data, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse,
-                  (200...299).contains(http.statusCode),
-                  !data.isEmpty else {
-                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-                throw ParallaxAPIError.httpError(status: code, message: "Voice cue request failed")
+            guard let http = response as? HTTPURLResponse else {
+                throw ParallaxAPIError.httpError(status: 0, message: "Voice cue request failed")
             }
-            return data
+            if (200...299).contains(http.statusCode), !data.isEmpty {
+                return data
+            }
+            if let apiErr = try? JSONDecoder().decode(ApiErrorResponse.self, from: data) {
+                throw ParallaxAPIError.serverError(
+                    code: apiErr.code,
+                    message: apiErr.message,
+                    retryable: apiErr.retryable
+                )
+            }
+            throw ParallaxAPIError.httpError(status: http.statusCode, message: "Voice cue request failed")
         } catch let err as ParallaxAPIError {
             throw err
         } catch is CancellationError {
@@ -164,8 +173,15 @@ final class ParallaxAPIClient: Sendable {
     private func buildURL(base: String, path: String) -> URL? {
         let trimmed = base.trimmingCharacters(in: .whitespacesAndNewlines)
             .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard !trimmed.isEmpty else { return nil }
-        return URL(string: trimmed + path)
+        guard !trimmed.isEmpty,
+              let url = URL(string: trimmed + path),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              let host = url.host,
+              !host.isEmpty else {
+            return nil
+        }
+        return url
     }
 
     private func appendFilePart(
