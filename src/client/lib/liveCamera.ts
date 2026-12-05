@@ -19,11 +19,22 @@ export type LiveCameraStatus =
   | 'unavailable'
   | 'error';
 
+export type CameraFacingMode = 'environment' | 'user';
+
+export interface CameraZoomCapabilities {
+  min: number;
+  max: number;
+  step: number;
+  current: number;
+}
+
 export interface LiveCameraState {
   status: LiveCameraStatus;
   errorMessage: string | null;
   videoWidth: number;
   videoHeight: number;
+  facingMode: CameraFacingMode;
+  zoom: CameraZoomCapabilities | null;
 }
 
 export interface CapturedStill {
@@ -73,7 +84,40 @@ export function createLiveCameraController(
     errorMessage: null,
     videoWidth: 0,
     videoHeight: 0,
+    facingMode: 'environment',
+    zoom: null,
   };
+
+  function readZoomCapabilities(mediaStream: MediaStream): CameraZoomCapabilities | null {
+    const track = mediaStream.getVideoTracks()[0];
+    if (!track || typeof track.getCapabilities !== 'function') return null;
+    try {
+      const caps = track.getCapabilities() as MediaTrackCapabilities & {
+        zoom?: { min?: number; max?: number; step?: number };
+      };
+      if (
+        caps.zoom &&
+        typeof caps.zoom.min === 'number' &&
+        typeof caps.zoom.max === 'number' &&
+        caps.zoom.max > caps.zoom.min
+      ) {
+        const settings = track.getSettings?.() as MediaTrackSettings & { zoom?: number };
+        const current =
+          typeof settings?.zoom === 'number'
+            ? settings.zoom
+            : caps.zoom.min;
+        return {
+          min: caps.zoom.min,
+          max: caps.zoom.max,
+          step: typeof caps.zoom.step === 'number' && caps.zoom.step > 0 ? caps.zoom.step : 0.1,
+          current,
+        };
+      }
+    } catch {
+      // Browser does not expose zoom capabilities
+    }
+    return null;
+  }
 
   function emit(patch: Partial<LiveCameraState>) {
     state = { ...state, ...patch };
@@ -139,8 +183,12 @@ export function createLiveCameraController(
       return { ...state };
     },
 
-    async start(videoElement: HTMLVideoElement): Promise<boolean> {
+    async start(
+      videoElement: HTMLVideoElement,
+      facingModeOverride?: CameraFacingMode
+    ): Promise<boolean> {
       boundVideo = videoElement;
+      const targetFacing = facingModeOverride ?? state.facingMode;
 
       if (
         typeof navigator === 'undefined' ||
@@ -157,12 +205,17 @@ export function createLiveCameraController(
 
       stopTracksOnly();
       const seq = ++startSeq;
-      emit({ status: 'starting', errorMessage: null });
+      emit({
+        status: 'starting',
+        errorMessage: null,
+        facingMode: targetFacing,
+        zoom: null,
+      });
 
       try {
         const mediaStream = await navigator.mediaDevices.getUserMedia({
           video: {
-            facingMode: { ideal: 'environment' },
+            facingMode: { ideal: targetFacing },
             width: { ideal: 1920 },
             height: { ideal: 1440 },
           },
@@ -210,6 +263,8 @@ export function createLiveCameraController(
           errorMessage: null,
           videoWidth: videoElement.videoWidth,
           videoHeight: videoElement.videoHeight,
+          facingMode: targetFacing,
+          zoom: readZoomCapabilities(mediaStream),
         });
         return true;
       } catch (err) {
@@ -242,11 +297,39 @@ export function createLiveCameraController(
       }
     },
 
+    async switchCamera(): Promise<boolean> {
+      if (!boundVideo) return false;
+      const nextFacing: CameraFacingMode =
+        state.facingMode === 'environment' ? 'user' : 'environment';
+      return this.start(boundVideo, nextFacing);
+    },
+
+    async setZoom(value: number): Promise<void> {
+      const track = stream?.getVideoTracks()[0];
+      const z = state.zoom;
+      if (!track || !z || typeof track.applyConstraints !== 'function') return;
+      const clamped = Math.min(z.max, Math.max(z.min, value));
+      try {
+        await track.applyConstraints({
+          advanced: [{ zoom: clamped } as MediaTrackConstraintSet],
+        });
+        emit({ zoom: { ...z, current: clamped } });
+      } catch {
+        // Ignore unsupported zoom constraint failures
+      }
+    },
+
     stop() {
       startSeq += 1;
       stopTracksOnly();
       unbindLifecycle();
-      emit({ status: 'idle', errorMessage: null, videoWidth: 0, videoHeight: 0 });
+      emit({
+        status: 'idle',
+        errorMessage: null,
+        videoWidth: 0,
+        videoHeight: 0,
+        zoom: null,
+      });
     },
 
     /**

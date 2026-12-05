@@ -35,6 +35,7 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
   onExit,
 }) => {
   const opacitySliderId = useId();
+  const zoomSliderId = useId();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const controllerRef = useRef<ReturnType<typeof createLiveCameraController> | null>(null);
   const [camState, setCamState] = useState<LiveCameraState>({
@@ -42,8 +43,12 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
     errorMessage: null,
     videoWidth: 0,
     videoHeight: 0,
+    facingMode: 'environment',
+    zoom: null,
   });
   const [overlayOpacity, setOverlayOpacity] = useState(0.38);
+  const [isPeekingReference, setIsPeekingReference] = useState(false);
+  const [showGrid, setShowGrid] = useState(true);
   const [captureError, setCaptureError] = useState<string | null>(null);
   const [isCapturing, setIsCapturing] = useState(false);
 
@@ -83,7 +88,8 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
     try {
       const still = await controllerRef.current.captureStill({
         targetAspectRatio: targetAspect,
-        maxDimension: 1600,
+        maxDimension: 1280,
+        quality: 0.85,
       });
       if (action === 'lock') {
         onLockReference?.(still);
@@ -155,12 +161,12 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
               src={referencePhoto.previewUrl}
               alt="Translucent reference guide"
               className="live-ref-overlay"
-              style={{ opacity: overlayOpacity }}
+              style={{ opacity: isPeekingReference ? 1 : overlayOpacity }}
               draggable={false}
             />
           )}
 
-          {/* Center reticle + near/far reference anchor guides */}
+          {/* Center reticle + optional rule-of-thirds grid + near/far reference anchor guides */}
           {camState.status === 'active' && (
             <svg
               className="bbox-overlay"
@@ -168,6 +174,14 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
               preserveAspectRatio="none"
               aria-hidden="true"
             >
+              {showGrid && (
+                <>
+                  <line x1="333.3" y1="0" x2="333.3" y2="1000" stroke="rgba(255,255,255,0.28)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+                  <line x1="666.7" y1="0" x2="666.7" y2="1000" stroke="rgba(255,255,255,0.28)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+                  <line x1="0" y1="333.3" x2="1000" y2="333.3" stroke="rgba(255,255,255,0.28)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+                  <line x1="0" y1="666.7" x2="1000" y2="666.7" stroke="rgba(255,255,255,0.28)" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+                </>
+              )}
               <line x1="470" y1="500" x2="530" y2="500" stroke="rgba(255,255,255,0.75)" strokeWidth="2" vectorEffect="non-scaling-stroke" />
               <line x1="500" y1="470" x2="500" y2="530" stroke="rgba(255,255,255,0.75)" strokeWidth="2" vectorEffect="non-scaling-stroke" />
               {mode === 'handoff-trial' && nearLandmark && (
@@ -177,11 +191,11 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
                   width={nearLandmark.referenceBox.xmax - nearLandmark.referenceBox.xmin}
                   height={nearLandmark.referenceBox.ymax - nearLandmark.referenceBox.ymin}
                   fill="none"
-                  stroke="#22d3ee"
-                  strokeWidth={2.5}
+                  stroke="#5AC8FA"
+                  strokeWidth={2}
                   strokeDasharray="6 5"
                   vectorEffect="non-scaling-stroke"
-                  rx={6}
+                  rx={10}
                 />
               )}
               {mode === 'handoff-trial' && farLandmark && (
@@ -191,11 +205,11 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
                   width={farLandmark.referenceBox.xmax - farLandmark.referenceBox.xmin}
                   height={farLandmark.referenceBox.ymax - farLandmark.referenceBox.ymin}
                   fill="none"
-                  stroke="#fbbf24"
-                  strokeWidth={2.5}
+                  stroke="#FFD60A"
+                  strokeWidth={2}
                   strokeDasharray="6 5"
                   vectorEffect="non-scaling-stroke"
-                  rx={6}
+                  rx={10}
                 />
               )}
             </svg>
@@ -240,10 +254,47 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
         </div>
       </div>
 
+      {camState.status === 'active' && (
+        <div className="live-toolbar-row">
+          <button
+            type="button"
+            className={`chip-btn ${showGrid ? 'chip-btn--active' : ''}`}
+            aria-pressed={showGrid}
+            onClick={() => setShowGrid((g) => !g)}
+          >
+            {showGrid ? 'Grid: On' : 'Grid: Off'}
+          </button>
+          <button
+            type="button"
+            className="chip-btn"
+            onClick={() => void controllerRef.current?.switchCamera()}
+          >
+            {camState.facingMode === 'environment' ? 'Flip to Front' : 'Flip to Rear'}
+          </button>
+          {mode === 'handoff-trial' && referencePhoto && (
+            <button
+              type="button"
+              className={`chip-btn ${isPeekingReference ? 'chip-btn--active' : ''}`}
+              onPointerDown={() => setIsPeekingReference(true)}
+              onPointerUp={() => setIsPeekingReference(false)}
+              onPointerLeave={() => setIsPeekingReference(false)}
+              onPointerCancel={() => setIsPeekingReference(false)}
+              onKeyDown={(e) => {
+                if (e.key === ' ' || e.key === 'Enter') setIsPeekingReference(true);
+              }}
+              onKeyUp={() => setIsPeekingReference(false)}
+              onBlur={() => setIsPeekingReference(false)}
+            >
+              {isPeekingReference ? 'Peeking Reference' : 'Hold to Peek Ref'}
+            </button>
+          )}
+        </div>
+      )}
+
       {mode === 'handoff-trial' && camState.status === 'active' && (
         <div className="wipe-slider-row">
           <label htmlFor={opacitySliderId} className="wipe-slider-label">
-            Reference overlay ({Math.round(overlayOpacity * 100)}%)
+            Reference overlay ({Math.round((isPeekingReference ? 1 : overlayOpacity) * 100)}%)
           </label>
           <input
             id={opacitySliderId}
@@ -252,6 +303,24 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
             max={85}
             value={Math.round(overlayOpacity * 100)}
             onChange={(e) => setOverlayOpacity(Number(e.target.value) / 100)}
+            className="range-input"
+          />
+        </div>
+      )}
+
+      {camState.status === 'active' && camState.zoom && (
+        <div className="wipe-slider-row">
+          <label htmlFor={zoomSliderId} className="wipe-slider-label">
+            Camera zoom ({camState.zoom.current.toFixed(1)}×)
+          </label>
+          <input
+            id={zoomSliderId}
+            type="range"
+            min={camState.zoom.min}
+            max={camState.zoom.max}
+            step={camState.zoom.step}
+            value={camState.zoom.current}
+            onChange={(e) => void controllerRef.current?.setZoom(Number(e.target.value))}
             className="range-input"
           />
         </div>
