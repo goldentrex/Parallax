@@ -1,0 +1,281 @@
+import React, { useEffect, useRef, useState } from 'react';
+import type { LandmarkCorrespondence } from '../../shared/types';
+import {
+  createLiveCameraController,
+  type CapturedStill,
+  type LiveCameraState,
+} from '../lib/liveCamera';
+import type { PreparedPhoto } from '../lib/normalizeUpload';
+
+interface LiveCameraViewProps {
+  mode: 'lock-reference' | 'handoff-trial';
+  referencePhoto: PreparedPhoto | null;
+  nearLandmark?: LandmarkCorrespondence | null;
+  farLandmark?: LandmarkCorrespondence | null;
+  lastCueHeadline?: string | null;
+  isAnalyzing: boolean;
+  onCaptureForCheck: (still: CapturedStill) => void;
+  onCaptureFinalSave?: (still: CapturedStill) => void;
+  onLockReference?: (still: CapturedStill) => void;
+  onFallbackUpload: () => void;
+  onExit: () => void;
+}
+
+export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
+  mode,
+  referencePhoto,
+  nearLandmark,
+  farLandmark,
+  lastCueHeadline,
+  isAnalyzing,
+  onCaptureForCheck,
+  onCaptureFinalSave,
+  onLockReference,
+  onFallbackUpload,
+  onExit,
+}) => {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const controllerRef = useRef<ReturnType<typeof createLiveCameraController> | null>(null);
+  const [camState, setCamState] = useState<LiveCameraState>({
+    status: 'idle',
+    errorMessage: null,
+    videoWidth: 0,
+    videoHeight: 0,
+  });
+  const [overlayOpacity, setOverlayOpacity] = useState(0.38);
+  const [captureError, setCaptureError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = createLiveCameraController(setCamState);
+    controllerRef.current = controller;
+    return () => {
+      controller.stop();
+      controllerRef.current = null;
+    };
+  }, []);
+
+  const handleStart = async () => {
+    setCaptureError(null);
+    if (!videoRef.current || !controllerRef.current) return;
+    await controllerRef.current.start(videoRef.current);
+  };
+
+  const handleStopAndExit = () => {
+    controllerRef.current?.stop();
+    onExit();
+  };
+
+  const targetAspect =
+    mode === 'handoff-trial' && referencePhoto
+      ? referencePhoto.width / referencePhoto.height
+      : undefined;
+
+  const captureCurrent = async (action: 'lock' | 'check' | 'save') => {
+    setCaptureError(null);
+    if (!controllerRef.current) return;
+    try {
+      const still = await controllerRef.current.captureStill({
+        targetAspectRatio: targetAspect,
+        maxDimension: 1600,
+      });
+      if (action === 'lock') {
+        onLockReference?.(still);
+      } else if (action === 'check') {
+        onCaptureForCheck(still);
+      } else {
+        onCaptureFinalSave?.(still);
+      }
+    } catch (err) {
+      setCaptureError(
+        err instanceof Error ? err.message : 'Could not capture frame from camera.'
+      );
+    }
+  };
+
+  const aspectStyle = targetAspect
+    ? { aspectRatio: `${referencePhoto!.width} / ${referencePhoto!.height}` }
+    : { aspectRatio: '3 / 4' };
+
+  return (
+    <section className="live-camera-card" aria-label="Live camera framing overlay">
+      <div className="live-camera-header">
+        <div>
+          <span className="step-badge">
+            {mode === 'lock-reference' ? 'LIVE CAMERA · LOCK REFERENCE' : 'LIVE CAMERA · HANDOFF OVERLAY'}
+          </span>
+          <h2 className="photo-card-title">
+            {mode === 'lock-reference'
+              ? 'Frame your reference shot'
+              : 'Align live view with translucent reference'}
+          </h2>
+        </div>
+        <button type="button" className="chip-btn" onClick={handleStopAndExit}>
+          Exit camera
+        </button>
+      </div>
+
+      {lastCueHeadline && mode === 'handoff-trial' && (
+        <div className="live-cue-pin" role="status">
+          <span className="live-cue-tag">From last analyzed frame</span>
+          <strong>{lastCueHeadline}</strong>
+        </div>
+      )}
+
+      <div className="viewfinder-well live-well">
+        <div className="aspect-stage live-stage" style={aspectStyle}>
+          <video
+            ref={videoRef}
+            className="live-video"
+            playsInline
+            muted
+            autoPlay
+          />
+
+          {/* Translucent reference overlay (same object-fit: cover basis) */}
+          {mode === 'handoff-trial' && referencePhoto && camState.status === 'active' && (
+            <img
+              src={referencePhoto.previewUrl}
+              alt="Translucent reference guide"
+              className="live-ref-overlay"
+              style={{ opacity: overlayOpacity }}
+              draggable={false}
+            />
+          )}
+
+          {/* Center reticle + near/far reference anchor guides */}
+          {camState.status === 'active' && (
+            <svg
+              className="bbox-overlay"
+              viewBox="0 0 1000 1000"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <line x1="470" y1="500" x2="530" y2="500" stroke="rgba(255,255,255,0.75)" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+              <line x1="500" y1="470" x2="500" y2="530" stroke="rgba(255,255,255,0.75)" strokeWidth="2" vectorEffect="non-scaling-stroke" />
+              {mode === 'handoff-trial' && nearLandmark && (
+                <rect
+                  x={nearLandmark.referenceBox.xmin}
+                  y={nearLandmark.referenceBox.ymin}
+                  width={nearLandmark.referenceBox.xmax - nearLandmark.referenceBox.xmin}
+                  height={nearLandmark.referenceBox.ymax - nearLandmark.referenceBox.ymin}
+                  fill="none"
+                  stroke="#22d3ee"
+                  strokeWidth={2.5}
+                  strokeDasharray="6 5"
+                  vectorEffect="non-scaling-stroke"
+                  rx={6}
+                />
+              )}
+              {mode === 'handoff-trial' && farLandmark && (
+                <rect
+                  x={farLandmark.referenceBox.xmin}
+                  y={farLandmark.referenceBox.ymin}
+                  width={farLandmark.referenceBox.xmax - farLandmark.referenceBox.xmin}
+                  height={farLandmark.referenceBox.ymax - farLandmark.referenceBox.ymin}
+                  fill="none"
+                  stroke="#fbbf24"
+                  strokeWidth={2.5}
+                  strokeDasharray="6 5"
+                  vectorEffect="non-scaling-stroke"
+                  rx={6}
+                />
+              )}
+            </svg>
+          )}
+
+          {camState.status !== 'active' && (
+            <div className="live-overlay-prompt">
+              {camState.status === 'idle' && (
+                <>
+                  <p>Tap below to open the rear camera with your framing overlay.</p>
+                  <button type="button" className="compare-btn" onClick={handleStart}>
+                    Start rear camera
+                  </button>
+                </>
+              )}
+              {camState.status === 'starting' && <p>Opening rear camera…</p>}
+              {camState.status === 'suspended' && (
+                <>
+                  <p>{camState.errorMessage}</p>
+                  <button type="button" className="compare-btn" onClick={handleStart}>
+                    Resume camera
+                  </button>
+                </>
+              )}
+              {(camState.status === 'permission-denied' ||
+                camState.status === 'unavailable' ||
+                camState.status === 'error') && (
+                <>
+                  <p>{camState.errorMessage}</p>
+                  <div className="compare-controls">
+                    <button type="button" className="compare-btn" onClick={onFallbackUpload}>
+                      Use still capture / upload instead
+                    </button>
+                    <button type="button" className="secondary-btn" onClick={handleStart}>
+                      Try camera again
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {mode === 'handoff-trial' && camState.status === 'active' && (
+        <div className="wipe-slider-row">
+          <label htmlFor="ref-opacity" className="wipe-slider-label">
+            Reference overlay ({Math.round(overlayOpacity * 100)}%)
+          </label>
+          <input
+            id="ref-opacity"
+            type="range"
+            min={0}
+            max={85}
+            value={Math.round(overlayOpacity * 100)}
+            onChange={(e) => setOverlayOpacity(Number(e.target.value) / 100)}
+            className="range-input"
+          />
+        </div>
+      )}
+
+      {captureError && (
+        <p className="inline-error" role="alert">
+          {captureError}
+        </p>
+      )}
+
+      {camState.status === 'active' && (
+        <div className="compare-controls">
+          {mode === 'lock-reference' ? (
+            <button
+              type="button"
+              className="compare-btn"
+              onClick={() => captureCurrent('lock')}
+            >
+              Lock this framing
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="compare-btn"
+                disabled={isAnalyzing}
+                onClick={() => captureCurrent('check')}
+              >
+                {isAnalyzing ? 'Analyzing frame…' : 'Check framing'}
+              </button>
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => captureCurrent('save')}
+              >
+                Take photo
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  );
+};

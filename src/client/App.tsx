@@ -2,73 +2,114 @@ import React, { useEffect, useRef, useState } from 'react';
 import type {
   CompareResponse,
   CompareSuccessResponse,
+  SamplePairInfo,
 } from '../shared/types';
 import {
   preparePhotoForComparison,
   type PreparedPhoto,
 } from './lib/normalizeUpload';
 import {
+  createVoiceCuePlayer,
+  type VoicePlayerState,
+} from './lib/voicePlayer';
+import type { CapturedStill } from './lib/liveCamera';
+import {
   PhotoStage,
   type LandmarkOverlayItem,
 } from './components/PhotoStage';
+import { WipeCompare } from './components/WipeCompare';
+import { VoiceControls } from './components/VoiceControls';
+import { LiveCameraView } from './components/LiveCameraView';
+import { CalibratedPanel } from './components/CalibratedPanel';
 
+type FlowStep = 'start' | 'handoff' | 'live-lock' | 'live-trial' | 'result';
 type CompareStatus = 'idle' | 'comparing' | 'done' | 'error';
 
-export const App: React.FC = () => {
-  const [referencePhoto, setReferencePhoto] = useState<PreparedPhoto | null>(
-    null
-  );
-  const [trialPhoto, setTrialPhoto] = useState<PreparedPhoto | null>(null);
-  const [status, setStatus] = useState<CompareStatus>('idle');
-  const [result, setResult] = useState<CompareSuccessResponse | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
+interface TrialAttempt {
+  id: number;
+  label: string;
+  photo: PreparedPhoto;
+  result: CompareSuccessResponse | null;
+}
 
-  // Revoke object URLs on unmount
-  const refUrlTracker = useRef<string | null>(null);
-  const trialUrlTracker = useRef<string | null>(null);
+function capturedStillToPrepared(still: CapturedStill, name: string): PreparedPhoto {
+  const file = new File([still.blob], name, { type: 'image/jpeg' });
+  return {
+    originalFile: file,
+    normalizedBlob: still.blob,
+    previewUrl: still.previewUrl,
+    width: still.width,
+    height: still.height,
+    name,
+  };
+}
+
+function downloadOriginalPhoto(photo: PreparedPhoto) {
+  const url = URL.createObjectURL(photo.originalFile);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = photo.name || 'parallax-photo.jpg';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export const App: React.FC = () => {
+  const [step, setStep] = useState<FlowStep>('start');
+  const [referencePhoto, setReferencePhoto] = useState<PreparedPhoto | null>(null);
+  const [attempts, setAttempts] = useState<TrialAttempt[]>([]);
+  const [activeAttemptIdx, setActiveAttemptIdx] = useState<number>(0);
+
+  const [status, setStatus] = useState<CompareStatus>('idle');
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'wipe' | 'anchors'>('wipe');
+  const [showWipeAnchors, setShowWipeAnchors] = useState(true);
+  const [whyOpen, setWhyOpen] = useState(false);
+  const [loadingSample, setLoadingSample] = useState(false);
+
+  const [voiceState, setVoiceState] = useState<VoicePlayerState>({
+    enabled: false,
+    muted: false,
+    volume: 1.0,
+    status: 'idle',
+    lastCueId: null,
+    lastPhrase: null,
+    lastModel: null,
+    lastLatencyMs: null,
+    errorMessage: null,
+  });
+
+  const abortRef = useRef<AbortController | null>(null);
+  const voicePlayerRef = useRef<ReturnType<typeof createVoiceCuePlayer> | null>(null);
+  const attemptIdRef = useRef(0);
+  const refInputRef = useRef<HTMLInputElement | null>(null);
+  const refCameraInputRef = useRef<HTMLInputElement | null>(null);
+  const trialCameraInputRef = useRef<HTMLInputElement | null>(null);
+  const trialUploadInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
+    const player = createVoiceCuePlayer({ onStateChange: setVoiceState });
+    voicePlayerRef.current = player;
     return () => {
-      if (refUrlTracker.current) URL.revokeObjectURL(refUrlTracker.current);
-      if (trialUrlTracker.current) URL.revokeObjectURL(trialUrlTracker.current);
       abortRef.current?.abort();
+      player.cancelForNewShot(true);
     };
   }, []);
 
-  const handleSelectPhoto = async (
-    slot: 'reference' | 'trial',
-    file: File
+  const activeAttempt = attempts[activeAttemptIdx] ?? null;
+  const activeResult = activeAttempt?.result ?? null;
+  const latestResult =
+    attempts.length > 0 ? attempts[attempts.length - 1].result : null;
+
+  const analyzePair = async (
+    refPhoto: PreparedPhoto,
+    trialPhoto: PreparedPhoto,
+    attemptLabel?: string
   ) => {
-    setErrorMessage(null);
-    try {
-      const prepared = await preparePhotoForComparison(file);
-      if (slot === 'reference') {
-        if (refUrlTracker.current) URL.revokeObjectURL(refUrlTracker.current);
-        refUrlTracker.current = prepared.previewUrl;
-        setReferencePhoto(prepared);
-      } else {
-        if (trialUrlTracker.current) URL.revokeObjectURL(trialUrlTracker.current);
-        trialUrlTracker.current = prepared.previewUrl;
-        setTrialPhoto(prepared);
-      }
-      // Clear stale boxes when either photo is replaced
-      setResult(null);
-      setStatus('idle');
-    } catch (err) {
-      setStatus('error');
-      setErrorMessage(
-        err instanceof Error
-          ? err.message
-          : 'Could not read that photo. Please try another JPEG, PNG, or WebP image.'
-      );
-    }
-  };
-
-  const runComparison = async () => {
-    if (!referencePhoto || !trialPhoto) return;
-
     abortRef.current?.abort();
+    voicePlayerRef.current?.cancelForNewShot(false);
+
     const controller = new AbortController();
     abortRef.current = controller;
 
@@ -76,11 +117,7 @@ export const App: React.FC = () => {
     setErrorMessage(null);
 
     const formData = new FormData();
-    formData.append(
-      'reference',
-      referencePhoto.normalizedBlob,
-      'reference-upright.jpg'
-    );
+    formData.append('reference', refPhoto.normalizedBlob, 'reference-upright.jpg');
     formData.append('trial', trialPhoto.normalizedBlob, 'trial-upright.jpg');
 
     try {
@@ -101,206 +138,665 @@ export const App: React.FC = () => {
         const message =
           payload && !payload.ok
             ? payload.message
-            : `Comparison failed (HTTP ${response.status}). Please tap Retry.`;
-        setResult(null);
+            : `Comparison failed (HTTP ${response.status}). Your previous comparison was kept—tap Retry.`;
         setStatus('error');
         setErrorMessage(message);
         return;
       }
 
-      setResult(payload);
+      attemptIdRef.current += 1;
+      const num = attemptIdRef.current;
+      const newAttempt: TrialAttempt = {
+        id: num,
+        label: attemptLabel ?? (num === 1 ? 'Trial shot' : `Retake #${num}`),
+        photo: trialPhoto,
+        result: payload,
+      };
+
+      setAttempts((prev) => {
+        const next = [...prev, newAttempt];
+        setActiveAttemptIdx(next.length - 1);
+        return next;
+      });
       setStatus('done');
+      setStep('result');
+
+      if (payload.guidance?.cueId) {
+        void voicePlayerRef.current?.speakCue(payload.guidance.cueId);
+      }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         setStatus('idle');
         return;
       }
-      setResult(null);
       setStatus('error');
       setErrorMessage(
-        'Network error while reaching the Parallax server. Check your connection and tap Retry.'
+        'Network error while reaching the Parallax server. Your last valid comparison was preserved.'
       );
     }
   };
 
-  const handleCancel = () => {
+  const handleLockReferenceFile = async (file: File) => {
+    setErrorMessage(null);
+    try {
+      const prepared = await preparePhotoForComparison(file);
+      voicePlayerRef.current?.cancelForNewShot(true);
+      setReferencePhoto(prepared);
+      setAttempts([]);
+      setActiveAttemptIdx(0);
+      setStatus('idle');
+      setStep('handoff');
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Could not read that photo.'
+      );
+    }
+  };
+
+  const handleSelectTrialFile = async (file: File) => {
+    if (!referencePhoto) return;
+    setErrorMessage(null);
+    try {
+      const prepared = await preparePhotoForComparison(file);
+      await analyzePair(referencePhoto, prepared);
+    } catch (err) {
+      // Preserve last valid comparison if replacement upload fails
+      setStatus('error');
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : 'Could not read that replacement photo. Your previous comparison is still available.'
+      );
+    }
+  };
+
+  const handleTrySample = async () => {
+    setErrorMessage(null);
+    setLoadingSample(true);
+    voicePlayerRef.current?.cancelForNewShot(true);
+    try {
+      const infoRes = await fetch('/api/sample');
+      if (!infoRes.ok) throw new Error('Could not load sample metadata.');
+      const info = (await infoRes.json()) as SamplePairInfo;
+
+      const [refRes, trialRes] = await Promise.all([
+        fetch(info.referenceUrl),
+        fetch(info.trialUrl),
+      ]);
+      if (!refRes.ok || !trialRes.ok) {
+        throw new Error('Could not download sample images.');
+      }
+      const [refBlob, trialBlob] = await Promise.all([
+        refRes.blob(),
+        trialRes.blob(),
+      ]);
+
+      const refFile = new File([refBlob], 'sample-reference.jpg', {
+        type: 'image/jpeg',
+      });
+      const trialFile = new File([trialBlob], 'sample-trial.jpg', {
+        type: 'image/jpeg',
+      });
+
+      const [refPrepared, trialPrepared] = await Promise.all([
+        preparePhotoForComparison(refFile),
+        preparePhotoForComparison(trialFile),
+      ]);
+
+      setReferencePhoto(refPrepared);
+      setAttempts([]);
+      setActiveAttemptIdx(0);
+      attemptIdRef.current = 0;
+      await analyzePair(refPrepared, trialPrepared, 'Sample trial');
+    } catch (err) {
+      setStatus('error');
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Could not run sample comparison.'
+      );
+    } finally {
+      setLoadingSample(false);
+    }
+  };
+
+  const handleResetReference = () => {
     abortRef.current?.abort();
+    voicePlayerRef.current?.cancelForNewShot(true);
+    setReferencePhoto(null);
+    setAttempts([]);
+    setActiveAttemptIdx(0);
+    attemptIdRef.current = 0;
+    setStatus('idle');
+    setErrorMessage(null);
+    setWhyOpen(false);
+    setStep('start');
+  };
+
+  const handleCancelCompare = () => {
+    abortRef.current?.abort();
+    voicePlayerRef.current?.cancelForNewShot(false);
     setStatus('idle');
   };
 
+  // Hidden file inputs shared across steps
+  const hiddenInputs = (
+    <>
+      <input
+        ref={refCameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="sr-only-input"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void handleLockReferenceFile(f);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={refInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+        className="sr-only-input"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void handleLockReferenceFile(f);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={trialCameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="sr-only-input"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void handleSelectTrialFile(f);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={trialUploadInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+        className="sr-only-input"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void handleSelectTrialFile(f);
+          e.target.value = '';
+        }}
+      />
+    </>
+  );
+
   const referenceOverlays: LandmarkOverlayItem[] = [];
   const trialOverlays: LandmarkOverlayItem[] = [];
-
-  if (result?.matched && result.nearLandmark && result.farLandmark) {
+  if (activeResult?.matched && activeResult.nearLandmark && activeResult.farLandmark) {
     referenceOverlays.push(
       {
         role: 'near',
-        label: result.nearLandmark.label,
-        box: result.nearLandmark.referenceBox,
+        label: activeResult.nearLandmark.label,
+        box: activeResult.nearLandmark.referenceBox,
       },
       {
         role: 'far',
-        label: result.farLandmark.label,
-        box: result.farLandmark.referenceBox,
+        label: activeResult.farLandmark.label,
+        box: activeResult.farLandmark.referenceBox,
       }
     );
     trialOverlays.push(
       {
         role: 'near',
-        label: result.nearLandmark.label,
-        box: result.nearLandmark.trialBox,
+        label: activeResult.nearLandmark.label,
+        box: activeResult.nearLandmark.trialBox,
       },
       {
         role: 'far',
-        label: result.farLandmark.label,
-        box: result.farLandmark.trialBox,
+        label: activeResult.farLandmark.label,
+        box: activeResult.farLandmark.trialBox,
       }
     );
   }
 
-  const canCompare =
-    Boolean(referencePhoto && trialPhoto) && status !== 'comparing';
-
   return (
     <div className="app-shell">
+      {hiddenInputs}
+
       <header className="top-bar">
-        <div className="brand-lockup">
-          <span className="brand-dot" aria-hidden="true" />
-          <h1 className="brand-title">Parallax</h1>
-          <span className="brand-tag">Photo Handoff</span>
+        <div className="top-bar-row">
+          <div className="brand-lockup">
+            <span className="brand-dot" aria-hidden="true" />
+            <h1 className="brand-title">Parallax</h1>
+            <span className="brand-tag">Photo Handoff</span>
+          </div>
+
+          {referencePhoto && (
+            <button
+              type="button"
+              className="chip-btn"
+              onClick={handleResetReference}
+            >
+              Reset reference
+            </button>
+          )}
         </div>
         <p className="brand-lead">
-          Frame your shot, hand over your phone, and match static near &amp; far
-          anchors to recover your viewpoint.
+          Set up the shot, hand over your phone, and let Parallax guide the other
+          person back to your exact framing.
         </p>
       </header>
 
       <main className="main-content">
-        <div className="stages-grid">
-          <PhotoStage
-            stepBadge="IMAGE 1 · REFERENCE"
-            title="Reference Photo"
-            subtitle="Your intended framing before handing off the phone"
-            photo={referencePhoto}
-            disabled={status === 'comparing'}
-            overlays={referenceOverlays}
-            onSelectFile={(f) => handleSelectPhoto('reference', f)}
-          />
-
-          <PhotoStage
-            stepBadge="IMAGE 2 · TRIAL"
-            title="Trial Photo"
-            subtitle="Shot taken after handing over the phone (or repeat product shot)"
-            photo={trialPhoto}
-            disabled={status === 'comparing'}
-            overlays={trialOverlays}
-            onSelectFile={(f) => handleSelectPhoto('trial', f)}
-          />
-        </div>
-
-        <section className="action-dock" aria-live="polite">
-          <p className="privacy-disclosure">
-            <strong>Privacy notice:</strong> Your selected Reference and Trial
-            stills are sent to Google Gemini in a single request to locate
-            static landmarks and are never stored on the Parallax server.
-          </p>
-
-          <div className="compare-controls">
-            <button
-              type="button"
-              className="compare-btn"
-              disabled={!canCompare}
-              onClick={runComparison}
-            >
-              {status === 'comparing'
-                ? 'Analyzing Static Landmarks with Gemini…'
-                : 'Compare Photos'}
-            </button>
-
-            {status === 'comparing' && (
+        {/* Global analyzing indicator */}
+        {status === 'comparing' && (
+          <div className="status-banner status-banner--matched" role="status">
+            <div className="matched-header">
+              <strong>Analyzing static near &amp; far landmarks with Gemini…</strong>
               <button
                 type="button"
-                className="secondary-btn"
-                onClick={handleCancel}
+                className="chip-btn"
+                onClick={handleCancelCompare}
               >
                 Cancel
               </button>
+            </div>
+          </div>
+        )}
+
+        {/* Global error banner (preserves previous comparison) */}
+        {errorMessage && (
+          <div className="status-banner status-banner--error" role="alert">
+            <div className="status-banner-body">
+              <strong>Action could not complete</strong>
+              <p>{errorMessage}</p>
+            </div>
+            {referencePhoto && activeAttempt && (
+              <button
+                type="button"
+                className="retry-btn"
+                onClick={() => void analyzePair(referencePhoto, activeAttempt.photo, activeAttempt.label)}
+              >
+                Retry
+              </button>
             )}
           </div>
+        )}
 
-          {status === 'error' && errorMessage && (
-            <div className="status-banner status-banner--error" role="alert">
-              <div className="status-banner-body">
-                <strong>Comparison could not complete</strong>
-                <p>{errorMessage}</p>
-              </div>
-              {referencePhoto && trialPhoto && (
-                <button
-                  type="button"
-                  className="retry-btn"
-                  onClick={runComparison}
-                >
-                  Retry Now
-                </button>
-              )}
+        {/* STEP 1: START / LOCK REFERENCE */}
+        {step === 'start' && (
+          <section className="hero-card">
+            <span className="step-badge">STEP 1 · SET UP YOUR SHOT</span>
+            <h2 className="hero-title">
+              “I set up this photo. Now I want to be in it.”
+            </h2>
+            <p className="hero-copy">
+              Include one rigid foreground object near the subject and one visible
+              background landmark. Parallax ignores people and pose changes.
+            </p>
+
+            <div className="hero-actions">
+              <button
+                type="button"
+                className="compare-btn"
+                onClick={() => setStep('live-lock')}
+              >
+                Lock this framing (Camera)
+              </button>
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => refCameraInputRef.current?.click()}
+              >
+                Native camera still
+              </button>
+              <button
+                type="button"
+                className="secondary-btn"
+                onClick={() => refInputRef.current?.click()}
+              >
+                Choose a reference
+              </button>
             </div>
-          )}
 
-          {status === 'done' && result && !result.matched && (
-            <div className="status-banner status-banner--unmatched" role="status">
-              <div className="status-banner-body">
-                <strong>Static depth anchors could not be matched</strong>
-                <p>{result.explanation}</p>
-                <p className="status-hint">
-                  Include one rigid foreground object and one visible background
-                  landmark away from the frame edges, or retry.
+            <div className="sample-strip">
+              <div>
+                <strong>Want to see it work immediately?</strong>
+                <p className="photo-card-subtitle">
+                  Runs a real two-depth parallax pair through Gemini 4 Hydrogen + deterministic geometry.
                 </p>
               </div>
               <button
                 type="button"
                 className="retry-btn"
-                onClick={runComparison}
+                disabled={loadingSample || status === 'comparing'}
+                onClick={handleTrySample}
               >
-                Retry
+                {loadingSample ? 'Loading sample…' : 'Try a sample'}
               </button>
             </div>
-          )}
 
-          {status === 'done' &&
-            result?.matched &&
-            result.nearLandmark &&
-            result.farLandmark && (
-              <div className="status-banner status-banner--matched" role="status">
-                <div className="matched-header">
-                  <strong>2 Static Depth Anchors Matched</strong>
-                  <span className="model-chip">{result.model}</span>
+            <p className="privacy-disclosure">
+              <strong>Privacy notice:</strong> Selected stills are sent to Google
+              Gemini in memory for landmark comparison and are never stored on the
+              Parallax server.
+            </p>
+          </section>
+        )}
+
+        {/* LIVE CAMERA: LOCK REFERENCE */}
+        {step === 'live-lock' && (
+          <LiveCameraView
+            mode="lock-reference"
+            referencePhoto={null}
+            isAnalyzing={false}
+            onCaptureForCheck={() => {}}
+            onLockReference={(still) => {
+              const prepared = capturedStillToPrepared(still, 'reference-locked.jpg');
+              setReferencePhoto(prepared);
+              setAttempts([]);
+              setActiveAttemptIdx(0);
+              setStep('handoff');
+            }}
+            onFallbackUpload={() => refInputRef.current?.click()}
+            onExit={() => setStep('start')}
+          />
+        )}
+
+        {/* STEP 2: DISTINCT HAND OFF PHONE SCREEN */}
+        {step === 'handoff' && referencePhoto && (
+          <section className="handoff-card">
+            <span className="step-badge">STEP 2 · HAND OFF PHONE</span>
+            <h2 className="hero-title">Hand your phone to the photographer</h2>
+            <p className="hero-copy">
+              Your reference framing is locked below. Ask them to stand where they
+              think the shot was taken and take a trial photo.
+            </p>
+
+            <div className="handoff-preview-row">
+              <div className="handoff-thumb-wrap">
+                <img
+                  src={referencePhoto.previewUrl}
+                  alt="Locked reference thumbnail"
+                  className="handoff-thumb"
+                />
+                <span className="handoff-thumb-badge">LOCKED REFERENCE</span>
+              </div>
+
+              <div className="handoff-actions">
+                <button
+                  type="button"
+                  className="compare-btn"
+                  disabled={status === 'comparing'}
+                  onClick={() => trialCameraInputRef.current?.click()}
+                >
+                  Take a trial shot
+                </button>
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  disabled={status === 'comparing'}
+                  onClick={() => setStep('live-trial')}
+                >
+                  Live overlay camera
+                </button>
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  disabled={status === 'comparing'}
+                  onClick={() => trialUploadInputRef.current?.click()}
+                >
+                  Upload trial photo
+                </button>
+              </div>
+            </div>
+
+            <VoiceControls
+              state={voiceState}
+              onToggleEnabled={() =>
+                voicePlayerRef.current?.setEnabled(!voiceState.enabled)
+              }
+              onToggleMuted={() =>
+                voicePlayerRef.current?.setMuted(!voiceState.muted)
+              }
+              onVolumeChange={(v) => voicePlayerRef.current?.setVolume(v)}
+              onReplay={() => void voicePlayerRef.current?.replayLastCue()}
+            />
+          </section>
+        )}
+
+        {/* LIVE CAMERA: HANDOFF OVERLAY */}
+        {step === 'live-trial' && referencePhoto && (
+          <LiveCameraView
+            mode="handoff-trial"
+            referencePhoto={referencePhoto}
+            nearLandmark={latestResult?.nearLandmark}
+            farLandmark={latestResult?.farLandmark}
+            lastCueHeadline={latestResult?.guidance?.headline ?? null}
+            isAnalyzing={status === 'comparing'}
+            onCaptureForCheck={(still) => {
+              const prepared = capturedStillToPrepared(still, 'live-check.jpg');
+              void analyzePair(referencePhoto, prepared, 'Live framing check');
+            }}
+            onCaptureFinalSave={(still) => {
+              const prepared = capturedStillToPrepared(still, 'parallax-final.jpg');
+              downloadOriginalPhoto(prepared);
+            }}
+            onFallbackUpload={() => trialUploadInputRef.current?.click()}
+            onExit={() => setStep(attempts.length > 0 ? 'result' : 'handoff')}
+          />
+        )}
+
+        {/* STEP 3: RESULT SCREEN */}
+        {step === 'result' && referencePhoto && activeAttempt && (
+          <div className="result-stack">
+            {/* Primary Deterministic Cue Banner + Voice */}
+            {activeResult?.guidance && (
+              <section
+                className={`cue-hero cue-hero--${activeResult.guidance.severity}`}
+                aria-live="polite"
+              >
+                <div className="cue-hero-top">
+                  <span className="step-badge">
+                    {activeResult.guidance.severity === 'ready'
+                      ? 'FRAMING READY'
+                      : activeResult.guidance.severity === 'adjust'
+                        ? 'CAMERA CORRECTION'
+                        : 'NEEDS CLEARER ANCHORS'}
+                  </span>
+                  <span className="model-chip">{activeResult.model}</span>
                 </div>
-                <p className="matched-explanation">{result.explanation}</p>
+                <h2 className="cue-headline">{activeResult.guidance.headline}</h2>
+                {activeResult.guidance.followUp && (
+                  <p className="cue-followup">{activeResult.guidance.followUp}</p>
+                )}
 
-                <div className="anchor-legend">
-                  <div className="anchor-item anchor-item--near">
-                    <span className="anchor-swatch anchor-swatch--near" />
-                    <div>
-                      <div className="anchor-role">Foreground (Near) Anchor</div>
-                      <div className="anchor-name">
-                        {result.nearLandmark.label}
-                      </div>
-                    </div>
-                  </div>
+                <VoiceControls
+                  state={voiceState}
+                  onToggleEnabled={() =>
+                    voicePlayerRef.current?.setEnabled(!voiceState.enabled)
+                  }
+                  onToggleMuted={() =>
+                    voicePlayerRef.current?.setMuted(!voiceState.muted)
+                  }
+                  onVolumeChange={(v) => voicePlayerRef.current?.setVolume(v)}
+                  onReplay={() => void voicePlayerRef.current?.replayLastCue()}
+                />
+              </section>
+            )}
 
-                  <div className="anchor-item anchor-item--far">
-                    <span className="anchor-swatch anchor-swatch--far" />
-                    <div>
-                      <div className="anchor-role">Background (Far) Anchor</div>
-                      <div className="anchor-name">
-                        {result.farLandmark.label}
-                      </div>
-                    </div>
-                  </div>
+            {/* Retake Action Bar (keeps reference locked!) */}
+            <div className="retake-bar">
+              <button
+                type="button"
+                className="compare-btn"
+                disabled={status === 'comparing'}
+                onClick={() => trialCameraInputRef.current?.click()}
+              >
+                Retake trial shot
+              </button>
+              <button
+                type="button"
+                className="secondary-btn"
+                disabled={status === 'comparing'}
+                onClick={() => setStep('live-trial')}
+              >
+                Live overlay
+              </button>
+              <button
+                type="button"
+                className="secondary-btn"
+                disabled={status === 'comparing'}
+                onClick={() => trialUploadInputRef.current?.click()}
+              >
+                Upload retake
+              </button>
+            </div>
+
+            {/* Attempt Switcher (Earlier vs Corrected) + View Mode Tabs */}
+            <div className="view-controls-row">
+              {attempts.length > 1 && (
+                <div className="pill-group" role="tablist" aria-label="Trial attempts">
+                  {attempts.map((a, idx) => (
+                    <button
+                      key={a.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={idx === activeAttemptIdx}
+                      className={`chip-btn ${idx === activeAttemptIdx ? 'chip-btn--primary' : ''}`}
+                      onClick={() => setActiveAttemptIdx(idx)}
+                    >
+                      {a.label}
+                    </button>
+                  ))}
                 </div>
+              )}
+
+              <div className="pill-group" role="tablist" aria-label="Comparison view mode">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewMode === 'wipe'}
+                  className={`chip-btn ${viewMode === 'wipe' ? 'chip-btn--primary' : ''}`}
+                  onClick={() => setViewMode('wipe')}
+                >
+                  Wipe compare
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewMode === 'anchors'}
+                  className={`chip-btn ${viewMode === 'anchors' ? 'chip-btn--primary' : ''}`}
+                  onClick={() => setViewMode('anchors')}
+                >
+                  Side-by-side anchors
+                </button>
+              </div>
+            </div>
+
+            {/* Main Visual Comparison */}
+            {viewMode === 'wipe' ? (
+              <WipeCompare
+                reference={referencePhoto}
+                trial={activeAttempt.photo}
+                trialLabel={activeAttempt.label}
+                nearLandmark={activeResult?.nearLandmark}
+                farLandmark={activeResult?.farLandmark}
+                showAnchors={showWipeAnchors}
+                onToggleAnchors={() => setShowWipeAnchors((v) => !v)}
+                onSaveTrial={() => downloadOriginalPhoto(activeAttempt.photo)}
+              />
+            ) : (
+              <div className="stages-grid">
+                <PhotoStage
+                  stepBadge="IMAGE 1 · REFERENCE"
+                  title="Locked Reference"
+                  subtitle="Target framing"
+                  photo={referencePhoto}
+                  disabled={status === 'comparing'}
+                  overlays={referenceOverlays}
+                  onSelectFile={(f) => void handleLockReferenceFile(f)}
+                />
+                <PhotoStage
+                  stepBadge={`IMAGE 2 · ${activeAttempt.label.toUpperCase()}`}
+                  title={activeAttempt.label}
+                  subtitle="Compared against locked reference"
+                  photo={activeAttempt.photo}
+                  disabled={status === 'comparing'}
+                  overlays={trialOverlays}
+                  onSelectFile={(f) => void handleSelectTrialFile(f)}
+                />
               </div>
             )}
-        </section>
+
+            {/* Collapsible "Why this cue" measurements panel */}
+            {activeResult && (
+              <section className="why-card">
+                <button
+                  type="button"
+                  className="disclosure-trigger"
+                  onClick={() => setWhyOpen((v) => !v)}
+                  aria-expanded={whyOpen}
+                >
+                  <span>
+                    <strong>Why this cue</strong> · Scale ratios &amp; static anchors
+                  </span>
+                  <span>{whyOpen ? 'Hide' : 'Show'}</span>
+                </button>
+
+                {whyOpen && (
+                  <div className="why-body">
+                    {activeResult.guidance && (
+                      <p className="matched-explanation">
+                        {activeResult.guidance.why}
+                      </p>
+                    )}
+                    <p className="privacy-disclosure">{activeResult.explanation}</p>
+
+                    {activeResult.matched &&
+                      activeResult.nearLandmark &&
+                      activeResult.farLandmark && (
+                        <div className="anchor-legend">
+                          <div className="anchor-item anchor-item--near">
+                            <span className="anchor-swatch anchor-swatch--near" />
+                            <div>
+                              <div className="anchor-role">
+                                Near Anchor · S_near ={' '}
+                                {activeResult.guidance?.measurements.sNear?.toFixed(2) ?? '—'}×
+                              </div>
+                              <div className="anchor-name">
+                                {activeResult.nearLandmark.label}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="anchor-item anchor-item--far">
+                            <span className="anchor-swatch anchor-swatch--far" />
+                            <div>
+                              <div className="anchor-role">
+                                Far Anchor · S_far ={' '}
+                                {activeResult.guidance?.measurements.sFar?.toFixed(2) ?? '—'}×
+                              </div>
+                              <div className="anchor-name">
+                                {activeResult.farLandmark.label}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                  </div>
+                )}
+              </section>
+            )}
+
+            {/* Optional Calibrated Mode (Prompt 3) */}
+            <CalibratedPanel
+              referenceImage={activeResult?.referenceImage ?? null}
+              trialImage={activeResult?.trialImage ?? null}
+              nearLandmark={activeResult?.nearLandmark ?? null}
+              farLandmark={activeResult?.farLandmark ?? null}
+            />
+          </div>
+        )}
       </main>
     </div>
   );
