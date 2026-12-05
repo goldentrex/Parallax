@@ -92,9 +92,11 @@ export function createApp(deps: AppDependencies = {}): Express {
     });
   });
 
-  app.get('/api/sample', async (_req, res) => {
+  app.get('/api/sample', async (req: Request, res: Response) => {
     try {
-      const info = await getSamplePairInfo();
+      const scenario =
+        typeof req.query.scenario === 'string' ? req.query.scenario : undefined;
+      const info = await getSamplePairInfo(scenario);
       res.status(200).json(info);
     } catch {
       res.status(500).json({
@@ -119,7 +121,9 @@ export function createApp(deps: AppDependencies = {}): Express {
     }
 
     try {
-      const jpeg = await getSampleImageBuffer(slot as SampleSlot);
+      const scenario =
+        typeof req.query.scenario === 'string' ? req.query.scenario : undefined;
+      const jpeg = await getSampleImageBuffer(slot as SampleSlot, scenario);
       res.setHeader('Content-Type', 'image/jpeg');
       res.setHeader('Content-Length', String(jpeg.byteLength));
       res.status(200).send(jpeg);

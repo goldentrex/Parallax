@@ -138,5 +138,19 @@ describe('Parallax M2/M4A core API routes (guidance, voice cues, sample pair)', 
 
     const invalidSlot = await request(app).get('/api/sample/unknown');
     expect(invalidSlot.status).toBe(404);
+
+    // Multi-scenario sample support
+    expect(Array.isArray(infoRes.body.scenarios)).toBe(true);
+    expect(infoRes.body.scenarios).toHaveLength(3);
+
+    const tooCloseInfo = await request(app).get('/api/sample?scenario=too-close');
+    expect(tooCloseInfo.status).toBe(200);
+    expect(tooCloseInfo.body.scenarioId).toBe('too-close');
+    expect(tooCloseInfo.body.trialUrl).toBe('/api/sample/trial?scenario=too-close');
+
+    const alignedTrial = await request(app).get('/api/sample/trial?scenario=aligned');
+    expect(alignedTrial.status).toBe(200);
+    expect(alignedTrial.headers['content-type']).toContain('image/jpeg');
+    expect(alignedTrial.body.length).toBeGreaterThan(5000);
   });
 });

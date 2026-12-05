@@ -1,30 +1,82 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
-import type { SamplePairInfo } from '../shared/types.js';
+import type { SamplePairInfo, SampleScenarioInfo } from '../shared/types.js';
 
 export type SampleSlot = 'reference' | 'trial';
+export type SampleScenarioId = 'stepped-back' | 'too-close' | 'aligned';
 
 const VENUE_SAMPLE_CANDIDATE_DIRS = [
   path.resolve(process.cwd(), 'public/sample'),
   path.resolve(process.cwd(), 'dist/public/sample'),
 ];
 
-let builtinCache: { reference: Buffer; trial: Buffer } | null = null;
+const BUILTIN_SCENARIOS: Record<SampleScenarioId, SampleScenarioInfo> = {
+  'stepped-back': {
+    id: 'stepped-back',
+    label: 'Parallax Plaza — Stepped Back & Zoomed In',
+    shortLabel: 'Stepped back',
+    description:
+      'Stepped-back and zoomed-in trial shot with rigid foreground cafe sign, distant clock tower, and a person changing pose.',
+    referenceUrl: '/api/sample/reference?scenario=stepped-back',
+    trialUrl: '/api/sample/trial?scenario=stepped-back',
+  },
+  'too-close': {
+    id: 'too-close',
+    label: 'Parallax Plaza — Too Close & Too Wide',
+    shortLabel: 'Too close',
+    description:
+      'Stepped-closer and zoomed-out trial shot where the foreground cafe sign grows while the distant clock tower stays steady.',
+    referenceUrl: '/api/sample/reference?scenario=too-close',
+    trialUrl: '/api/sample/trial?scenario=too-close',
+  },
+  aligned: {
+    id: 'aligned',
+    label: 'Parallax Plaza — Matched Viewpoint',
+    shortLabel: 'Aligned',
+    description:
+      'Matched camera position and zoom with rigid foreground and background landmarks aligned while the person changes pose.',
+    referenceUrl: '/api/sample/reference?scenario=aligned',
+    trialUrl: '/api/sample/trial?scenario=aligned',
+  },
+};
 
-function buildFallbackParallaxSvg(variant: SampleSlot): string {
+export function resolveSampleScenario(raw?: string): SampleScenarioId {
+  if (raw === 'too-close' || raw === 'aligned' || raw === 'stepped-back') {
+    return raw;
+  }
+  return 'stepped-back';
+}
+
+const builtinCache = new Map<SampleScenarioId, { reference: Buffer; trial: Buffer }>();
+
+function buildFallbackParallaxSvg(
+  variant: SampleSlot,
+  scenario: SampleScenarioId = 'stepped-back'
+): string {
   const isTrial = variant === 'trial';
-  // Trial represents stepping backward and zooming in: foreground cafe sign stays similar (~0.96×),
-  // background stone clock tower grows noticeably (~1.19×), and the person changes pose.
-  const signTransform = isTrial
-    ? 'translate(155, 445) scale(0.95)'
-    : 'translate(140, 430) scale(1.0)';
-  const towerTransform = isTrial
-    ? 'translate(665, 95) scale(1.18)'
-    : 'translate(715, 135) scale(1.0)';
-  const personArmPath = isTrial
-    ? 'M 555 520 L 515 610 M 605 520 L 645 610'
-    : 'M 555 520 L 495 435 M 605 520 L 650 605';
+  let signTransform = 'translate(140, 430) scale(1.0)';
+  let towerTransform = 'translate(715, 135) scale(1.0)';
+  let personArmPath = 'M 555 520 L 495 435 M 605 520 L 650 605';
+
+  if (isTrial) {
+    if (scenario === 'stepped-back') {
+      // Stepped back + zoomed in: foreground cafe sign ~0.95x, background clock tower ~1.18x
+      signTransform = 'translate(155, 445) scale(0.95)';
+      towerTransform = 'translate(665, 95) scale(1.18)';
+      personArmPath = 'M 555 520 L 515 610 M 605 520 L 645 610';
+    } else if (scenario === 'too-close') {
+      // Too close + zoomed out: foreground cafe sign ~1.22x, background clock tower ~0.96x
+      signTransform = 'translate(112, 392) scale(1.22)';
+      towerTransform = 'translate(722, 148) scale(0.96)';
+      personArmPath = 'M 555 520 L 500 585 M 605 520 L 660 445';
+    } else {
+      // Aligned: both near and far landmarks stay ~1.00x in place while person poses differently
+      signTransform = 'translate(141, 431) scale(1.0)';
+      towerTransform = 'translate(714, 135) scale(1.0)';
+      personArmPath = 'M 555 520 L 490 430 M 605 520 L 670 430';
+    }
+  }
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900">
     <defs>
@@ -89,48 +141,66 @@ async function findVenueSampleDir(): Promise<string | null> {
   return null;
 }
 
-export async function getSamplePairInfo(): Promise<SamplePairInfo> {
-  const venueDir = await findVenueSampleDir();
-  if (venueDir) {
-    return {
-      ok: true,
-      source: 'venue',
-      label: 'Event Venue Handoff Pair',
-      description:
-        'Real reference and zoomed-from-farther-back trial pair captured at the event.',
-      referenceUrl: '/api/sample/reference',
-      trialUrl: '/api/sample/trial',
-    };
+export async function getSamplePairInfo(
+  rawScenario?: string
+): Promise<SamplePairInfo> {
+  const scenarios = Object.values(BUILTIN_SCENARIOS);
+  if (!rawScenario) {
+    const venueDir = await findVenueSampleDir();
+    if (venueDir) {
+      return {
+        ok: true,
+        source: 'venue',
+        label: 'Event Venue Handoff Pair',
+        description:
+          'Real reference and zoomed-from-farther-back trial pair captured at the event.',
+        referenceUrl: '/api/sample/reference',
+        trialUrl: '/api/sample/trial',
+        scenarios,
+      };
+    }
   }
+
+  const scenarioId = resolveSampleScenario(rawScenario);
+  const chosen = BUILTIN_SCENARIOS[scenarioId];
 
   return {
     ok: true,
     source: 'builtin',
-    label: 'Parallax Plaza Demo Pair',
-    description:
-      'Stepped-back and zoomed-in trial shot with rigid foreground cafe sign, distant clock tower, and a person changing pose.',
-    referenceUrl: '/api/sample/reference',
-    trialUrl: '/api/sample/trial',
+    scenarioId,
+    label: chosen.label,
+    description: chosen.description,
+    referenceUrl: rawScenario ? chosen.referenceUrl : '/api/sample/reference',
+    trialUrl: rawScenario ? chosen.trialUrl : '/api/sample/trial',
+    scenarios,
   };
 }
 
-export async function getSampleImageBuffer(slot: SampleSlot): Promise<Buffer> {
-  const venueDir = await findVenueSampleDir();
-  if (venueDir) {
-    return fs.readFile(path.join(venueDir, `${slot}.jpg`));
+export async function getSampleImageBuffer(
+  slot: SampleSlot,
+  rawScenario?: string
+): Promise<Buffer> {
+  if (!rawScenario) {
+    const venueDir = await findVenueSampleDir();
+    if (venueDir) {
+      return fs.readFile(path.join(venueDir, `${slot}.jpg`));
+    }
   }
 
-  if (!builtinCache) {
+  const scenarioId = resolveSampleScenario(rawScenario);
+  let cached = builtinCache.get(scenarioId);
+  if (!cached) {
     const [reference, trial] = await Promise.all([
-      sharp(Buffer.from(buildFallbackParallaxSvg('reference')))
-        .jpeg({ quality: 92 })
+      sharp(Buffer.from(buildFallbackParallaxSvg('reference', scenarioId)))
+        .jpeg({ quality: 90 })
         .toBuffer(),
-      sharp(Buffer.from(buildFallbackParallaxSvg('trial')))
-        .jpeg({ quality: 92 })
+      sharp(Buffer.from(buildFallbackParallaxSvg('trial', scenarioId)))
+        .jpeg({ quality: 90 })
         .toBuffer(),
     ]);
-    builtinCache = { reference, trial };
+    cached = { reference, trial };
+    builtinCache.set(scenarioId, cached);
   }
 
-  return builtinCache[slot];
+  return cached[slot];
 }

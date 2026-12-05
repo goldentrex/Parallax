@@ -36,13 +36,24 @@ export interface CompareSuccessResponse {
   validationNotes?: string[];
 }
 
+export interface SampleScenarioInfo {
+  id: 'stepped-back' | 'too-close' | 'aligned';
+  label: string;
+  shortLabel: string;
+  description: string;
+  referenceUrl: string;
+  trialUrl: string;
+}
+
 export interface SamplePairInfo {
   ok: true;
   source: 'venue' | 'builtin';
+  scenarioId?: string;
   label: string;
   description: string;
   referenceUrl: string;
   trialUrl: string;
+  scenarios?: SampleScenarioInfo[];
 }
 
 export interface ApiErrorResponse {
