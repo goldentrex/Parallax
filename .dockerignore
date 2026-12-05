@@ -1,0 +1,13 @@
+node_modules
+dist
+.git
+.env
+.env.*
+*.log
+.DS_Store
+coverage
+tests
+scripts
+.smoke-tmp
+ios
+

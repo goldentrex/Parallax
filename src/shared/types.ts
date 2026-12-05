@@ -1,0 +1,65 @@
+export interface NormalizedBox {
+  /** Top edge normalized to [0, 1000] in orientation-normalized image space */
+  ymin: number;
+  /** Left edge normalized to [0, 1000] in orientation-normalized image space */
+  xmin: number;
+  /** Bottom edge normalized to [0, 1000] in orientation-normalized image space */
+  ymax: number;
+  /** Right edge normalized to [0, 1000] in orientation-normalized image space */
+  xmax: number;
+}
+
+export interface LandmarkCorrespondence {
+  label: string;
+  referenceBox: NormalizedBox;
+  trialBox: NormalizedBox;
+}
+
+export interface ImageDimensions {
+  width: number;
+  height: number;
+}
+
+export interface CompareSuccessResponse {
+  ok: true;
+  matched: boolean;
+  explanation: string;
+  model: string;
+  backend: 'enterprise' | 'developer';
+  referenceImage: ImageDimensions;
+  trialImage: ImageDimensions;
+  nearLandmark: LandmarkCorrespondence | null;
+  farLandmark: LandmarkCorrespondence | null;
+  validationNotes?: string[];
+}
+
+export interface ApiErrorResponse {
+  ok: false;
+  code:
+    | 'INVALID_UPLOAD'
+    | 'UNSUPPORTED_MEDIA'
+    | 'FILE_TOO_LARGE'
+    | 'GEMINI_UNAVAILABLE'
+    | 'GEMINI_TIMEOUT'
+    | 'UNUSABLE_RESULT'
+    | 'RATE_LIMITED';
+  message: string;
+  retryable: boolean;
+}
+
+export type CompareResponse = CompareSuccessResponse | ApiErrorResponse;
+
+export interface TtsSmokeResponse {
+  ok: boolean;
+  phrase: string;
+  backend: 'enterprise' | 'developer';
+  modelRequested: string;
+  modelUsed: string | null;
+  mimeType: string | null;
+  byteLength: number;
+  riffValid: boolean;
+  latencyMs: number;
+  fallbackAttempted: boolean;
+  primaryError?: string;
+  error?: string;
+}

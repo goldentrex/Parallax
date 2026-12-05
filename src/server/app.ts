@@ -1,0 +1,393 @@
+import express, {
+  type Express,
+  type NextFunction,
+  type Request,
+  type Response,
+} from 'express';
+import multer from 'multer';
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { loadConfig, type ServerConfig } from './config.js';
+import {
+  createGeminiService,
+  type GeminiService,
+  GeminiTimeoutError,
+  GeminiUnusableResultError,
+} from './gemini.js';
+import {
+  normalizeUploadedImage,
+  UnsupportedImageError,
+} from './imageNormalize.js';
+import { logSafe } from './logger.js';
+import type { ApiErrorResponse } from '../shared/types.js';
+
+const ALLOWED_MIMES = new Set([
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/webp',
+]);
+
+export interface AppDependencies {
+  config?: ServerConfig;
+  gemini?: GeminiService;
+  logSink?: (line: string) => void;
+}
+
+export function createApp(deps: AppDependencies = {}): Express {
+  const config = deps.config ?? loadConfig();
+  const gemini = deps.gemini ?? createGeminiService(config);
+  const logSink = deps.logSink ?? console.log;
+
+  const app = express();
+  app.disable('x-powered-by');
+
+  // Strict in-memory upload handling: personal photos are NEVER written to disk.
+  const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: {
+      fileSize: config.maxUploadBytes,
+      files: 2,
+      fields: 6,
+    },
+  });
+
+  // Never cache API responses containing user comparison metadata.
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    next();
+  });
+
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      service: 'parallax',
+      milestone: 'M1',
+      backend: config.backend,
+      visionModel: config.visionModel,
+      ttsModel: config.ttsModel,
+      maxUploadBytes: config.maxUploadBytes,
+    });
+  });
+
+  const compareFields = upload.fields([
+    { name: 'reference', maxCount: 1 },
+    { name: 'trial', maxCount: 1 },
+  ]);
+
+  app.post('/api/compare', (req: Request, res: Response) => {
+    const start = performance.now();
+
+    compareFields(req, res, async (uploadErr: unknown) => {
+      if (uploadErr) {
+        if (uploadErr instanceof multer.MulterError) {
+          const isSize = uploadErr.code === 'LIMIT_FILE_SIZE';
+          const status = isSize ? 413 : 400;
+          const body: ApiErrorResponse = {
+            ok: false,
+            code: isSize ? 'FILE_TOO_LARGE' : 'INVALID_UPLOAD',
+            message: isSize
+              ? `Photo exceeds the ${Math.round(
+                  config.maxUploadBytes / (1024 * 1024)
+                )} MB limit. Please choose a smaller photo and retry.`
+              : `Upload rejected (${uploadErr.message}). Please select one reference and one trial photo.`,
+            retryable: true,
+          };
+          logSafe(
+            {
+              event: 'compare_rejected',
+              method: req.method,
+              path: req.path,
+              status,
+              durationMs: performance.now() - start,
+              errorCode: body.code,
+            },
+            logSink
+          );
+          res.status(status).json(body);
+          return;
+        }
+
+        const body: ApiErrorResponse = {
+          ok: false,
+          code: 'INVALID_UPLOAD',
+          message: 'Invalid multipart upload. Please retry.',
+          retryable: true,
+        };
+        res.status(400).json(body);
+        return;
+      }
+
+      const files = req.files as
+        | { [fieldname: string]: Express.Multer.File[] }
+        | undefined;
+      const refFile = files?.reference?.[0];
+      const trialFile = files?.trial?.[0];
+
+      if (!refFile || !trialFile) {
+        const body: ApiErrorResponse = {
+          ok: false,
+          code: 'INVALID_UPLOAD',
+          message:
+            'Both a Reference photo and a Trial photo are required for comparison.',
+          retryable: true,
+        };
+        logSafe(
+          {
+            event: 'compare_missing_files',
+            method: req.method,
+            path: req.path,
+            status: 400,
+            durationMs: performance.now() - start,
+            errorCode: body.code,
+          },
+          logSink
+        );
+        res.status(400).json(body);
+        return;
+      }
+
+      if (
+        (refFile.mimetype && !ALLOWED_MIMES.has(refFile.mimetype.toLowerCase())) ||
+        (trialFile.mimetype && !ALLOWED_MIMES.has(trialFile.mimetype.toLowerCase()))
+      ) {
+        const body: ApiErrorResponse = {
+          ok: false,
+          code: 'UNSUPPORTED_MEDIA',
+          message:
+            'Unsupported file type. Please upload JPEG, PNG, or WebP photos.',
+          retryable: true,
+        };
+        logSafe(
+          {
+            event: 'compare_unsupported_mime',
+            method: req.method,
+            path: req.path,
+            status: 415,
+            durationMs: performance.now() - start,
+            errorCode: body.code,
+          },
+          logSink
+        );
+        res.status(415).json(body);
+        return;
+      }
+
+      try {
+        const [normalizedRef, normalizedTrial] = await Promise.all([
+          normalizeUploadedImage(refFile.buffer, config.maxNormalizedDimension),
+          normalizeUploadedImage(
+            trialFile.buffer,
+            config.maxNormalizedDimension
+          ),
+        ]);
+
+        const result = await gemini.compareTwoPhotos(
+          normalizedRef,
+          normalizedTrial
+        );
+
+        logSafe(
+          {
+            event: 'compare_completed',
+            method: req.method,
+            path: req.path,
+            status: 200,
+            durationMs: performance.now() - start,
+            model: result.model,
+            backend: result.backend,
+            refBytes: refFile.size,
+            trialBytes: trialFile.size,
+            refSize: `${normalizedRef.width}x${normalizedRef.height}`,
+            trialSize: `${normalizedTrial.width}x${normalizedTrial.height}`,
+            matched: result.matched,
+          },
+          logSink
+        );
+
+        res.status(200).json(result);
+      } catch (err) {
+        if (err instanceof UnsupportedImageError) {
+          const body: ApiErrorResponse = {
+            ok: false,
+            code: 'UNSUPPORTED_MEDIA',
+            message: err.message,
+            retryable: true,
+          };
+          logSafe(
+            {
+              event: 'compare_decode_failed',
+              method: req.method,
+              path: req.path,
+              status: 415,
+              durationMs: performance.now() - start,
+              errorCode: body.code,
+            },
+            logSink
+          );
+          res.status(415).json(body);
+          return;
+        }
+
+        if (err instanceof GeminiTimeoutError) {
+          const body: ApiErrorResponse = {
+            ok: false,
+            code: 'GEMINI_TIMEOUT',
+            message: err.message,
+            retryable: true,
+          };
+          logSafe(
+            {
+              event: 'compare_timeout',
+              method: req.method,
+              path: req.path,
+              status: 504,
+              durationMs: performance.now() - start,
+              model: config.visionModel,
+              backend: config.backend,
+              errorCode: body.code,
+            },
+            logSink
+          );
+          res.status(504).json(body);
+          return;
+        }
+
+        if (err instanceof GeminiUnusableResultError) {
+          const body: ApiErrorResponse = {
+            ok: false,
+            code: 'UNUSABLE_RESULT',
+            message: err.message,
+            retryable: true,
+          };
+          logSafe(
+            {
+              event: 'compare_unusable_result',
+              method: req.method,
+              path: req.path,
+              status: 502,
+              durationMs: performance.now() - start,
+              model: config.visionModel,
+              backend: config.backend,
+              errorCode: body.code,
+            },
+            logSink
+          );
+          res.status(502).json(body);
+          return;
+        }
+
+        const upstreamNote =
+          err instanceof Error ? err.message : 'Unexpected upstream error';
+        const body: ApiErrorResponse = {
+          ok: false,
+          code: 'GEMINI_UNAVAILABLE',
+          message:
+            'Gemini comparison is temporarily unavailable. Check your connection or service permissions and tap Retry.',
+          retryable: true,
+        };
+        logSafe(
+          {
+            event: 'compare_upstream_error',
+            method: req.method,
+            path: req.path,
+            status: 503,
+            durationMs: performance.now() - start,
+            model: config.visionModel,
+            backend: config.backend,
+            errorCode: body.code,
+            note: upstreamNote,
+          },
+          logSink
+        );
+        res.status(503).json(body);
+      }
+    });
+  });
+
+  // Bounded, fixed-phrase TTS smoke-test endpoint (zero arbitrary user input, rate-limited).
+  const ttsCallTimestamps: number[] = [];
+  const TTS_SMOKE_WINDOW_MS = 60_000;
+  const TTS_SMOKE_MAX_CALLS = 6;
+
+  app.post('/api/smoke/tts', async (req: Request, res: Response) => {
+    const now = Date.now();
+    while (
+      ttsCallTimestamps.length > 0 &&
+      now - ttsCallTimestamps[0] > TTS_SMOKE_WINDOW_MS
+    ) {
+      ttsCallTimestamps.shift();
+    }
+
+    if (ttsCallTimestamps.length >= TTS_SMOKE_MAX_CALLS) {
+      const body: ApiErrorResponse = {
+        ok: false,
+        code: 'RATE_LIMITED',
+        message: 'TTS smoke check rate limit exceeded. Wait a minute and retry.',
+        retryable: true,
+      };
+      res.status(429).json(body);
+      return;
+    }
+
+    ttsCallTimestamps.push(now);
+    const result = await gemini.runTtsSmokeCheck();
+
+    logSafe(
+      {
+        event: 'tts_smoke_check',
+        method: req.method,
+        path: req.path,
+        status: result.ok ? 200 : 503,
+        durationMs: result.latencyMs,
+        model: result.modelUsed ?? result.modelRequested,
+        backend: result.backend,
+        note: result.ok
+          ? `WAV bytes=${result.byteLength}`
+          : result.error ?? result.primaryError,
+      },
+      logSink
+    );
+
+    res.status(result.ok ? 200 : 503).json(result);
+  });
+
+  // Serve built client assets when dist/public exists
+  const currentDir = path.dirname(fileURLToPath(import.meta.url));
+  const publicDirCandidates = [
+    path.resolve(currentDir, '../public'),
+    path.resolve(process.cwd(), 'dist/public'),
+  ];
+  const publicDir = publicDirCandidates.find((dir) => fs.existsSync(dir));
+
+  if (publicDir) {
+    app.use(express.static(publicDir, { index: false }));
+    app.get(/^(?!\/api(?:\/|$)).*/, (_req, res) => {
+      res.sendFile(path.join(publicDir, 'index.html'));
+    });
+  }
+
+  // Catch-all error handler that never leaks stack traces or request payloads
+  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+    logSafe(
+      {
+        event: 'unhandled_server_error',
+        method: req.method,
+        path: req.path,
+        status: 500,
+        errorCode: 'INTERNAL_ERROR',
+        note: err instanceof Error ? err.message : 'Unknown error',
+      },
+      logSink
+    );
+    res.status(500).json({
+      ok: false,
+      code: 'GEMINI_UNAVAILABLE',
+      message: 'Unexpected server error. Please retry.',
+      retryable: true,
+    } satisfies ApiErrorResponse);
+  });
+
+  return app;
+}
