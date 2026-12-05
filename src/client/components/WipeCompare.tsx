@@ -1,16 +1,29 @@
 import React, { useRef, useState } from 'react';
-import type { LandmarkCorrespondence } from '../../shared/types';
+import { validateAndNormalizeBox2d } from '../../shared/boxes';
+import type { LandmarkCorrespondence, NormalizedBox } from '../../shared/types';
 import type { PreparedPhoto } from '../lib/normalizeUpload';
 
-interface WipeCompareProps {
+export interface WipeCompareProps {
   reference: PreparedPhoto;
   trial: PreparedPhoto;
   trialLabel: string;
   nearLandmark?: LandmarkCorrespondence | null;
   farLandmark?: LandmarkCorrespondence | null;
+  sNear?: number | null;
+  sFar?: number | null;
   showAnchors: boolean;
   onToggleAnchors: () => void;
   onSaveTrial: () => void;
+}
+
+function safeBox(box: NormalizedBox | undefined | null): NormalizedBox | null {
+  if (!box) return null;
+  const res = validateAndNormalizeBox2d(
+    [box.ymin, box.xmin, box.ymax, box.xmax],
+    'Wipe overlay',
+    { rejectClippedEdges: false }
+  );
+  return res.valid && res.box ? res.box : null;
 }
 
 export const WipeCompare: React.FC<WipeCompareProps> = ({
@@ -19,6 +32,8 @@ export const WipeCompare: React.FC<WipeCompareProps> = ({
   trialLabel,
   nearLandmark,
   farLandmark,
+  sNear,
+  sFar,
   showAnchors,
   onToggleAnchors,
   onSaveTrial,
@@ -49,6 +64,47 @@ export const WipeCompare: React.FC<WipeCompareProps> = ({
     draggingRef.current = false;
   };
 
+  const nearRefBox = safeBox(nearLandmark?.referenceBox);
+  const farRefBox = safeBox(farLandmark?.referenceBox);
+  const nearTrialBox = safeBox(nearLandmark?.trialBox);
+  const farTrialBox = safeBox(farLandmark?.trialBox);
+
+  const refBoxes = [
+    nearRefBox ? { role: 'near' as const, box: nearRefBox, color: '#22d3ee' } : null,
+    farRefBox ? { role: 'far' as const, box: farRefBox, color: '#fbbf24' } : null,
+  ].filter((x): x is { role: 'near' | 'far'; box: NormalizedBox; color: string } => x !== null);
+
+  const trialBoxes = [
+    nearTrialBox && nearLandmark
+      ? {
+          role: 'near' as const,
+          label: nearLandmark.label,
+          scale: sNear,
+          box: nearTrialBox,
+          color: '#22d3ee',
+        }
+      : null,
+    farTrialBox && farLandmark
+      ? {
+          role: 'far' as const,
+          label: farLandmark.label,
+          scale: sFar,
+          box: farTrialBox,
+          color: '#fbbf24',
+        }
+      : null,
+  ].filter(
+    (
+      x
+    ): x is {
+      role: 'near' | 'far';
+      label: string;
+      scale: number | null | undefined;
+      box: NormalizedBox;
+      color: string;
+    } => x !== null
+  );
+
   return (
     <div className="wipe-card">
       <div className="wipe-toolbar">
@@ -67,7 +123,11 @@ export const WipeCompare: React.FC<WipeCompareProps> = ({
               {showAnchors ? 'Hide anchors' : 'Show anchors'}
             </button>
           )}
-          <button type="button" className="chip-btn chip-btn--primary" onClick={onSaveTrial}>
+          <button
+            type="button"
+            className="chip-btn chip-btn--primary"
+            onClick={onSaveTrial}
+          >
             Save photo
           </button>
         </div>
@@ -77,13 +137,16 @@ export const WipeCompare: React.FC<WipeCompareProps> = ({
         <div
           ref={stageRef}
           className="aspect-stage wipe-stage"
-          style={{ aspectRatio: `${reference.width} / ${reference.height}` }}
+          style={{
+            aspectRatio: `${reference.width} / ${reference.height}`,
+            touchAction: 'none',
+          }}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
         >
-          {/* Base layer: Trial photo */}
+          {/* Base layer: Trial photo + right-clipped Trial anchor boxes */}
           <img
             src={trial.previewUrl}
             alt={`${trialLabel} photo`}
@@ -91,10 +154,84 @@ export const WipeCompare: React.FC<WipeCompareProps> = ({
             draggable={false}
           />
 
-          {/* Top clipped layer: Reference photo */}
+          {showAnchors && trialBoxes.length > 0 && (
+            <div
+              className="wipe-clip"
+              style={{
+                clipPath: `inset(0 0 0 ${splitPct}%)`,
+                pointerEvents: 'none',
+              }}
+            >
+              <svg
+                className="bbox-overlay"
+                viewBox="0 0 1000 1000"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+              >
+                {trialBoxes.map((item) => (
+                  <g key={`trial-${item.role}`}>
+                    <rect
+                      x={item.box.xmin}
+                      y={item.box.ymin}
+                      width={item.box.xmax - item.box.xmin}
+                      height={item.box.ymax - item.box.ymin}
+                      fill="none"
+                      stroke="#090b0e"
+                      strokeWidth={5}
+                      vectorEffect="non-scaling-stroke"
+                      rx={6}
+                    />
+                    <rect
+                      x={item.box.xmin}
+                      y={item.box.ymin}
+                      width={item.box.xmax - item.box.xmin}
+                      height={item.box.ymax - item.box.ymin}
+                      fill="none"
+                      stroke={item.color}
+                      strokeWidth={3}
+                      vectorEffect="non-scaling-stroke"
+                      rx={6}
+                    />
+                  </g>
+                ))}
+              </svg>
+
+              {trialBoxes.map((item) => {
+                const placeAbove = item.box.ymin >= 85;
+                const topPct = placeAbove
+                  ? Math.max(1, item.box.ymin / 10)
+                  : Math.min(93, item.box.ymax / 10 + 1);
+                const leftPct = Math.min(68, Math.max(1.5, item.box.xmin / 10));
+                const scaleStr =
+                  typeof item.scale === 'number' && Number.isFinite(item.scale)
+                    ? ` · ${item.scale.toFixed(2)}×`
+                    : '';
+                return (
+                  <div
+                    key={`trial-pill-${item.role}`}
+                    className={`bbox-pill bbox-pill--${item.role} ${
+                      placeAbove ? 'bbox-pill--above' : 'bbox-pill--below'
+                    }`}
+                    style={{ top: `${topPct}%`, left: `${leftPct}%` }}
+                  >
+                    <span className="bbox-pill-role">
+                      {item.role === 'near' ? 'NEAR' : 'FAR'}
+                      {scaleStr}
+                    </span>
+                    <span className="bbox-pill-label">{item.label}</span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Top clipped layer: Reference photo + left-clipped Reference anchor boxes */}
           <div
             className="wipe-clip"
-            style={{ clipPath: `inset(0 ${100 - splitPct}% 0 0)` }}
+            style={{
+              clipPath: `inset(0 ${100 - splitPct}% 0 0)`,
+              pointerEvents: 'none',
+            }}
           >
             <img
               src={reference.previewUrl}
@@ -102,36 +239,31 @@ export const WipeCompare: React.FC<WipeCompareProps> = ({
               className="stage-photo wipe-img"
               draggable={false}
             />
+            {showAnchors && refBoxes.length > 0 && (
+              <svg
+                className="bbox-overlay"
+                viewBox="0 0 1000 1000"
+                preserveAspectRatio="none"
+                aria-hidden="true"
+              >
+                {refBoxes.map((item) => (
+                  <rect
+                    key={`ref-${item.role}`}
+                    x={item.box.xmin}
+                    y={item.box.ymin}
+                    width={item.box.xmax - item.box.xmin}
+                    height={item.box.ymax - item.box.ymin}
+                    fill="none"
+                    stroke={item.color}
+                    strokeWidth={2.5}
+                    strokeDasharray="8 6"
+                    vectorEffect="non-scaling-stroke"
+                    rx={6}
+                  />
+                ))}
+              </svg>
+            )}
           </div>
-
-          {/* Optional trial anchor overlay */}
-          {showAnchors && nearLandmark && farLandmark && (
-            <svg
-              className="bbox-overlay"
-              viewBox="0 0 1000 1000"
-              preserveAspectRatio="none"
-              aria-hidden="true"
-            >
-              {[
-                { role: 'near', box: nearLandmark.trialBox, color: '#22d3ee' },
-                { role: 'far', box: farLandmark.trialBox, color: '#fbbf24' },
-              ].map((item) => (
-                <rect
-                  key={item.role}
-                  x={item.box.xmin}
-                  y={item.box.ymin}
-                  width={item.box.xmax - item.box.xmin}
-                  height={item.box.ymax - item.box.ymin}
-                  fill="none"
-                  stroke={item.color}
-                  strokeWidth={3}
-                  strokeDasharray="8 6"
-                  vectorEffect="non-scaling-stroke"
-                  rx={6}
-                />
-              ))}
-            </svg>
-          )}
 
           {/* Wipe handle */}
           <div

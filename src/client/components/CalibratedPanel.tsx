@@ -1,7 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   predictPinholeScale,
   solveCalibratedAxialMotion,
+  type CalibratedAxialResult,
 } from '../../shared/calibration';
 import type { ImageDimensions, LandmarkCorrespondence } from '../../shared/types';
 
@@ -10,6 +11,7 @@ interface CalibratedPanelProps {
   trialImage: ImageDimensions | null;
   nearLandmark: LandmarkCorrespondence | null;
   farLandmark: LandmarkCorrespondence | null;
+  onCalibratedResultChange?: (result: CalibratedAxialResult | null) => void;
 }
 
 export const CalibratedPanel: React.FC<CalibratedPanelProps> = ({
@@ -17,6 +19,7 @@ export const CalibratedPanel: React.FC<CalibratedPanelProps> = ({
   trialImage,
   nearLandmark,
   farLandmark,
+  onCalibratedResultChange,
 }) => {
   const [open, setOpen] = useState(false);
   const [zNearInput, setZNearInput] = useState('');
@@ -61,6 +64,14 @@ export const CalibratedPanel: React.FC<CalibratedPanelProps> = ({
       { referenceImage, trialImage }
     );
   }, [syntheticMode, zNearInput, zFarInput, nearLandmark, farLandmark, referenceImage, trialImage]);
+
+  useEffect(() => {
+    if (!open || syntheticMode) {
+      onCalibratedResultChange?.(null);
+    } else {
+      onCalibratedResultChange?.(calibratedResult);
+    }
+  }, [open, syntheticMode, calibratedResult, onCalibratedResultChange]);
 
   const tapedActual = Number(actualTapedInput);
   const hasActualTaped =

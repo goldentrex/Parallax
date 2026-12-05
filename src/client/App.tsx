@@ -2,8 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import type {
   CompareResponse,
   CompareSuccessResponse,
+  LandmarkCorrespondence,
   SamplePairInfo,
 } from '../shared/types';
+import { evaluateQualitativeGeometry } from '../shared/geometry';
+import type { CalibratedAxialResult } from '../shared/calibration';
 import {
   preparePhotoForComparison,
   type PreparedPhoto,
@@ -21,6 +24,7 @@ import { WipeCompare } from './components/WipeCompare';
 import { VoiceControls } from './components/VoiceControls';
 import { LiveCameraView } from './components/LiveCameraView';
 import { CalibratedPanel } from './components/CalibratedPanel';
+import { AnchorEditorModal } from './components/AnchorEditorModal';
 
 type FlowStep = 'start' | 'handoff' | 'live-lock' | 'live-trial' | 'result';
 type CompareStatus = 'idle' | 'comparing' | 'done' | 'error';
@@ -67,6 +71,9 @@ export const App: React.FC = () => {
   const [showWipeAnchors, setShowWipeAnchors] = useState(true);
   const [whyOpen, setWhyOpen] = useState(false);
   const [loadingSample, setLoadingSample] = useState(false);
+  const [anchorEditorOpen, setAnchorEditorOpen] = useState(false);
+  const [calibratedOverride, setCalibratedOverride] =
+    useState<CalibratedAxialResult | null>(null);
 
   const [voiceState, setVoiceState] = useState<VoicePlayerState>({
     enabled: false,
@@ -268,7 +275,45 @@ export const App: React.FC = () => {
     setStatus('idle');
     setErrorMessage(null);
     setWhyOpen(false);
+    setAnchorEditorOpen(false);
+    setCalibratedOverride(null);
     setStep('start');
+  };
+
+  const handleConfirmManualAnchors = (
+    near: LandmarkCorrespondence,
+    far: LandmarkCorrespondence
+  ) => {
+    if (!activeAttempt || !activeResult) {
+      setAnchorEditorOpen(false);
+      return;
+    }
+
+    const updatedGuidance = evaluateQualitativeGeometry({
+      referenceImage: activeResult.referenceImage,
+      trialImage: activeResult.trialImage,
+      nearLandmark: { ...near, manuallyConfirmed: true },
+      farLandmark: { ...far, manuallyConfirmed: true },
+    });
+
+    const updatedResult: CompareSuccessResponse = {
+      ...activeResult,
+      matched: true,
+      nearLandmark: near,
+      farLandmark: far,
+      guidance: updatedGuidance,
+    };
+
+    setAttempts((prev) =>
+      prev.map((a, idx) =>
+        idx === activeAttemptIdx ? { ...a, result: updatedResult } : a
+      )
+    );
+    setAnchorEditorOpen(false);
+
+    if (updatedGuidance.cueId) {
+      void voicePlayerRef.current?.speakCue(updatedGuidance.cueId);
+    }
   };
 
   const handleCancelCompare = () => {
@@ -596,18 +641,96 @@ export const App: React.FC = () => {
                 aria-live="polite"
               >
                 <div className="cue-hero-top">
-                  <span className="step-badge">
-                    {activeResult.guidance.severity === 'ready'
-                      ? 'FRAMING READY'
-                      : activeResult.guidance.severity === 'adjust'
-                        ? 'CAMERA CORRECTION'
-                        : 'NEEDS CLEARER ANCHORS'}
-                  </span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <span className="step-badge">
+                      {calibratedOverride?.stable && !calibratedOverride.fallbackToQualitative
+                        ? 'CALIBRATED METRIC CUE'
+                        : activeResult.guidance.severity === 'ready'
+                          ? 'FRAMING READY'
+                          : activeResult.guidance.severity === 'adjust'
+                            ? 'CAMERA CORRECTION'
+                            : 'NEEDS CLEARER ANCHORS'}
+                    </span>
+                    {activeResult.guidance.manuallyConfirmed && (
+                      <span className="model-chip" style={{ color: '#34d399', borderColor: 'rgba(52, 211, 153, 0.45)' }}>
+                        ✓ Anchors Manually Confirmed
+                      </span>
+                    )}
+                  </div>
                   <span className="model-chip">{activeResult.model}</span>
                 </div>
-                <h2 className="cue-headline">{activeResult.guidance.headline}</h2>
-                {activeResult.guidance.followUp && (
-                  <p className="cue-followup">{activeResult.guidance.followUp}</p>
+                <h2 className="cue-headline">
+                  {calibratedOverride?.stable && !calibratedOverride.fallbackToQualitative
+                    ? calibratedOverride.headline
+                    : activeResult.guidance.headline}
+                </h2>
+                {calibratedOverride?.stable && !calibratedOverride.fallbackToQualitative ? (
+                  <p className="cue-followup">{activeResult.guidance.headline}</p>
+                ) : (
+                  activeResult.guidance.followUp && (
+                    <p className="cue-followup">{activeResult.guidance.followUp}</p>
+                  )
+                )}
+
+                {/* Visual Near vs Far Scale Badges right next to the cue (Prompt 3) */}
+                {(activeResult.guidance.measurements.sNear !== null ||
+                  activeResult.guidance.measurements.sFar !== null ||
+                  activeResult.guidance.needsManualConfirmation ||
+                  activeResult.guidance.severity === 'unclear') && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '10px',
+                      marginTop: '6px',
+                      marginBottom: '6px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                      {activeResult.guidance.measurements.sNear !== null && (
+                        <span
+                          className="model-chip"
+                          style={{
+                            borderColor: 'rgba(34, 211, 238, 0.5)',
+                            color: '#22d3ee',
+                            fontSize: '0.78rem',
+                          }}
+                        >
+                          Near scale: {activeResult.guidance.measurements.sNear.toFixed(2)}×
+                        </span>
+                      )}
+                      {activeResult.guidance.measurements.sFar !== null && (
+                        <span
+                          className="model-chip"
+                          style={{
+                            borderColor: 'rgba(251, 191, 36, 0.5)',
+                            color: '#fbbf24',
+                            fontSize: '0.78rem',
+                          }}
+                        >
+                          Far scale: {activeResult.guidance.measurements.sFar.toFixed(2)}×
+                        </span>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      className={
+                        activeResult.guidance.needsManualConfirmation ||
+                        activeResult.guidance.severity === 'unclear'
+                          ? 'retry-btn'
+                          : 'chip-btn'
+                      }
+                      onClick={() => setAnchorEditorOpen(true)}
+                    >
+                      {activeResult.guidance.needsManualConfirmation ||
+                      activeResult.guidance.severity === 'unclear'
+                        ? 'Confirm / Adjust Anchors'
+                        : 'Adjust anchors'}
+                    </button>
+                  </div>
                 )}
 
                 <VoiceControls
@@ -701,6 +824,8 @@ export const App: React.FC = () => {
                 trialLabel={activeAttempt.label}
                 nearLandmark={activeResult?.nearLandmark}
                 farLandmark={activeResult?.farLandmark}
+                sNear={activeResult?.guidance?.measurements.sNear}
+                sFar={activeResult?.guidance?.measurements.sFar}
                 showAnchors={showWipeAnchors}
                 onToggleAnchors={() => setShowWipeAnchors((v) => !v)}
                 onSaveTrial={() => downloadOriginalPhoto(activeAttempt.photo)}
@@ -794,6 +919,18 @@ export const App: React.FC = () => {
               trialImage={activeResult?.trialImage ?? null}
               nearLandmark={activeResult?.nearLandmark ?? null}
               farLandmark={activeResult?.farLandmark ?? null}
+              onCalibratedResultChange={setCalibratedOverride}
+            />
+
+            {/* Manual Anchor Confirmation & Interactive Adjustment Modal (Prompt 2 & 3) */}
+            <AnchorEditorModal
+              open={anchorEditorOpen}
+              reference={referencePhoto}
+              trial={activeAttempt.photo}
+              initialNear={activeResult?.nearLandmark ?? null}
+              initialFar={activeResult?.farLandmark ?? null}
+              onCancel={() => setAnchorEditorOpen(false)}
+              onConfirm={handleConfirmManualAnchors}
             />
           </div>
         )}
