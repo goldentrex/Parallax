@@ -781,6 +781,7 @@ export const App: React.FC = () => {
           <LiveCameraView
             mode="handoff-trial"
             referencePhoto={referencePhoto}
+            lastAnalyzedTrialPhoto={activeAttempt?.photo ?? null}
             nearLandmark={latestResult?.nearLandmark}
             farLandmark={latestResult?.farLandmark}
             lastCueHeadline={latestResult?.guidance?.headline ?? null}
@@ -792,6 +793,12 @@ export const App: React.FC = () => {
             onCaptureFinalSave={(still) => {
               const prepared = capturedStillToPrepared(still, 'parallax-final.jpg');
               downloadOriginalPhoto(prepared);
+            }}
+            onStableVoiceCue={(cueId) => {
+              void voicePlayerRef.current?.speakCue(cueId);
+            }}
+            onTrackingLost={() => {
+              voicePlayerRef.current?.cancelForNewShot(false);
             }}
             onFallbackUpload={() => trialUploadInputRef.current?.click()}
             onExit={() => setStep(attempts.length > 0 ? 'result' : 'handoff')}
