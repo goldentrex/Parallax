@@ -128,12 +128,50 @@ function buildFallbackParallaxSvg(
   </svg>`;
 }
 
-async function findVenueSampleDir(): Promise<string | null> {
+const VENUE_TRIAL_FILES: Record<SampleScenarioId, string> = {
+  'stepped-back': 'trial.jpg',
+  'too-close': 'trial-too-close.jpg',
+  aligned: 'trial-aligned.jpg',
+};
+
+const VENUE_SCENARIOS: Record<SampleScenarioId, SampleScenarioInfo> = {
+  'stepped-back': {
+    id: 'stepped-back',
+    label: 'Google Lobby — Stepped Back (31mm vs 24mm)',
+    shortLabel: 'Stepped back',
+    description: '24mm reference vs. 31mm stepped-back shot.',
+    referenceUrl: '/api/sample/reference?scenario=stepped-back',
+    trialUrl: '/api/sample/trial?scenario=stepped-back',
+  },
+  'too-close': {
+    id: 'too-close',
+    label: 'Google Lobby — Zoomed In (31mm vs 24mm)',
+    shortLabel: 'Too close',
+    description: '24mm reference vs. tighter 31mm shot.',
+    referenceUrl: '/api/sample/reference?scenario=too-close',
+    trialUrl: '/api/sample/trial?scenario=too-close',
+  },
+  aligned: {
+    id: 'aligned',
+    label: 'Google Lobby — Aligned (24mm vs 24mm)',
+    shortLabel: 'Aligned',
+    description: 'Matched 24mm reference & trial pair.',
+    referenceUrl: '/api/sample/reference?scenario=aligned',
+    trialUrl: '/api/sample/trial?scenario=aligned',
+  },
+};
+
+async function findVenueSampleFile(
+  slot: SampleSlot,
+  scenarioId: SampleScenarioId
+): Promise<string | null> {
+  const filename =
+    slot === 'reference' ? 'reference.jpg' : VENUE_TRIAL_FILES[scenarioId];
   for (const dir of VENUE_SAMPLE_CANDIDATE_DIRS) {
+    const candidate = path.join(dir, filename);
     try {
-      await fs.access(path.join(dir, 'reference.jpg'));
-      await fs.access(path.join(dir, 'trial.jpg'));
-      return dir;
+      await fs.access(candidate);
+      return candidate;
     } catch {
       // keep checking
     }
@@ -144,26 +182,25 @@ async function findVenueSampleDir(): Promise<string | null> {
 export async function getSamplePairInfo(
   rawScenario?: string
 ): Promise<SamplePairInfo> {
-  const scenarios = Object.values(BUILTIN_SCENARIOS);
-  if (!rawScenario) {
-    const venueDir = await findVenueSampleDir();
-    if (venueDir) {
-      return {
-        ok: true,
-        source: 'venue',
-        label: 'Event Venue Handoff Pair',
-        description:
-          'Real reference and zoomed-from-farther-back trial pair captured at the event.',
-        referenceUrl: '/api/sample/reference',
-        trialUrl: '/api/sample/trial',
-        scenarios,
-      };
-    }
+  const scenarioId = resolveSampleScenario(rawScenario);
+  const venueRef = await findVenueSampleFile('reference', scenarioId);
+  const venueTrial = await findVenueSampleFile('trial', scenarioId);
+
+  if (venueRef && venueTrial) {
+    const chosen = VENUE_SCENARIOS[scenarioId];
+    return {
+      ok: true,
+      source: 'venue',
+      scenarioId,
+      label: chosen.label,
+      description: chosen.description,
+      referenceUrl: rawScenario ? chosen.referenceUrl : '/api/sample/reference',
+      trialUrl: rawScenario ? chosen.trialUrl : '/api/sample/trial',
+      scenarios: Object.values(VENUE_SCENARIOS),
+    };
   }
 
-  const scenarioId = resolveSampleScenario(rawScenario);
   const chosen = BUILTIN_SCENARIOS[scenarioId];
-
   return {
     ok: true,
     source: 'builtin',
@@ -172,7 +209,7 @@ export async function getSamplePairInfo(
     description: chosen.description,
     referenceUrl: rawScenario ? chosen.referenceUrl : '/api/sample/reference',
     trialUrl: rawScenario ? chosen.trialUrl : '/api/sample/trial',
-    scenarios,
+    scenarios: Object.values(BUILTIN_SCENARIOS),
   };
 }
 
@@ -180,14 +217,12 @@ export async function getSampleImageBuffer(
   slot: SampleSlot,
   rawScenario?: string
 ): Promise<Buffer> {
-  if (!rawScenario) {
-    const venueDir = await findVenueSampleDir();
-    if (venueDir) {
-      return fs.readFile(path.join(venueDir, `${slot}.jpg`));
-    }
+  const scenarioId = resolveSampleScenario(rawScenario);
+  const venueFile = await findVenueSampleFile(slot, scenarioId);
+  if (venueFile) {
+    return fs.readFile(venueFile);
   }
 
-  const scenarioId = resolveSampleScenario(rawScenario);
   let cached = builtinCache.get(scenarioId);
   if (!cached) {
     const [reference, trial] = await Promise.all([

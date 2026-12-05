@@ -62,7 +62,7 @@ export const PhotoStage: React.FC<PhotoStageProps> = ({
           <h2 id={`${inputId}-heading`} className="photo-card-title">
             {title}
           </h2>
-          <p className="photo-card-subtitle">{subtitle}</p>
+          {!photo && subtitle && <p className="photo-card-subtitle">{subtitle}</p>}
         </div>
 
         <label
@@ -108,16 +108,71 @@ export const PhotoStage: React.FC<PhotoStageProps> = ({
                 preserveAspectRatio="none"
                 aria-label={`${title} landmark bounding boxes`}
               >
+                {/* Optical parallax depth-separation baseline between near and far anchors */}
+                {(() => {
+                  const nearItem = validOverlays.find((o) => o.role === 'near');
+                  const farItem = validOverlays.find((o) => o.role === 'far');
+                  if (!nearItem || !farItem) return null;
+                  const nx = (nearItem.box.xmin + nearItem.box.xmax) / 2;
+                  const ny = (nearItem.box.ymin + nearItem.box.ymax) / 2;
+                  const fx = (farItem.box.xmin + farItem.box.xmax) / 2;
+                  const fy = (farItem.box.ymin + farItem.box.ymax) / 2;
+                  const mx = (nx + fx) / 2;
+                  const my = (ny + fy) / 2;
+                  return (
+                    <g aria-hidden="true">
+                      <line
+                        x1={nx}
+                        y1={ny}
+                        x2={fx}
+                        y2={fy}
+                        stroke="rgba(0, 0, 0, 0.5)"
+                        strokeWidth={4}
+                        strokeDasharray="8 6"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                      <line
+                        x1={nx}
+                        y1={ny}
+                        x2={fx}
+                        y2={fy}
+                        stroke="rgba(255, 255, 255, 0.92)"
+                        strokeWidth={1.75}
+                        strokeDasharray="8 6"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                      <circle
+                        cx={mx}
+                        cy={my}
+                        r={6}
+                        fill="#1d1d1f"
+                        stroke="#ffffff"
+                        strokeWidth={2}
+                        vectorEffect="non-scaling-stroke"
+                      />
+                    </g>
+                  );
+                })()}
+
                 {validOverlays.map((item) => {
                   const { ymin, xmin, ymax, xmax } = item.box;
                   const width = xmax - xmin;
                   const height = ymax - ymin;
+                  const cx = (xmin + xmax) / 2;
+                  const cy = (ymin + ymax) / 2;
+                  const arm = Math.max(18, Math.min(48, Math.min(width, height) * 0.24));
                   const strokeColor =
                     item.role === 'near' ? '#5AC8FA' : '#FFD60A';
                   const fillColor =
                     item.role === 'near'
-                      ? 'rgba(90, 200, 250, 0.1)'
-                      : 'rgba(255, 214, 10, 0.1)';
+                      ? 'rgba(90, 200, 250, 0.10)'
+                      : 'rgba(255, 214, 10, 0.10)';
+                  const bracketsPath = [
+                    `M ${xmin} ${ymin + arm} L ${xmin} ${ymin} L ${xmin + arm} ${ymin}`,
+                    `M ${xmax - arm} ${ymin} L ${xmax} ${ymin} L ${xmax} ${ymin + arm}`,
+                    `M ${xmin} ${ymax - arm} L ${xmin} ${ymax} L ${xmin + arm} ${ymax}`,
+                    `M ${xmax - arm} ${ymax} L ${xmax} ${ymax} L ${xmax} ${ymax - arm}`,
+                  ].join(' ');
 
                   return (
                     <g key={item.role}>
@@ -127,21 +182,38 @@ export const PhotoStage: React.FC<PhotoStageProps> = ({
                         width={width}
                         height={height}
                         fill={fillColor}
-                        stroke="rgba(0, 0, 0, 0.45)"
-                        strokeWidth={4}
+                        stroke={strokeColor}
+                        strokeOpacity={0.35}
+                        strokeWidth={1.25}
                         vectorEffect="non-scaling-stroke"
-                        rx={10}
+                        rx={8}
                       />
-                      <rect
-                        x={xmin}
-                        y={ymin}
-                        width={width}
-                        height={height}
+                      <path
+                        d={bracketsPath}
+                        fill="none"
+                        stroke="rgba(0, 0, 0, 0.55)"
+                        strokeWidth={5.5}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                      <path
+                        d={bracketsPath}
                         fill="none"
                         stroke={strokeColor}
+                        strokeWidth={3}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        vectorEffect="non-scaling-stroke"
+                      />
+                      <circle
+                        cx={cx}
+                        cy={cy}
+                        r={5}
+                        fill={strokeColor}
+                        stroke="rgba(0, 0, 0, 0.65)"
                         strokeWidth={2}
                         vectorEffect="non-scaling-stroke"
-                        rx={10}
                       />
                     </g>
                   );
