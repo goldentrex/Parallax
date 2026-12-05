@@ -1,0 +1,556 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		07FB17809418EEFFE2C49EB1 /* HandoffViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 274B623364AD49CDB0AC4CEE /* HandoffViewModel.swift */; };
+		1124E9A5B5EAEF9DA0881A7B /* RootHandoffView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70D4DDAC33172426132DE8B1 /* RootHandoffView.swift */; };
+		1C20449C4E85B6CFF01C3AA5 /* HandoffCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55571809BD196EBC942B047C /* HandoffCardView.swift */; };
+		599755057D04445CE552A652 /* WhyThisCueSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0061EC03988F3471AF0CFD1 /* WhyThisCueSheet.swift */; };
+		59BC03D8FCDF91E8D79A0195 /* AppTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = DC5FC173B46DE213604C6C03 /* AppTheme.swift */; };
+		5CF16C0B2F7CB126F89A08FA /* ParallaxAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFC92053981900A04BA09F50 /* ParallaxAPIClient.swift */; };
+		65DB88D20571C8C29D1126F1 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 66F3B58CA2E3CB59E3944C5F /* Assets.xcassets */; };
+		73984411F7422895BAD18926 /* GuidanceOverlayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB0F628CF31862EF24F77419 /* GuidanceOverlayView.swift */; };
+		786749D4D8D10AC66BE47410 /* ParallaxApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7273839976B9F2762AB7E05 /* ParallaxApp.swift */; };
+		8F4CF345C5013C07A3EDCDA3 /* ParallaxGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2501A0A90907FB7F91026EA3 /* ParallaxGeometry.swift */; };
+		9289FCA3A807DF20ABB137E2 /* ParallaxGeometryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DE879FEEEC05597C7F773A2 /* ParallaxGeometryTests.swift */; };
+		9F560179AFC7FB9919242AC6 /* ARCameraPreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BBA0689B4B5E0D3B1658481E /* ARCameraPreviewView.swift */; };
+		A0D49F9F00945287346171CF /* VoiceCueManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABC685E956332AD82F49805D /* VoiceCueManager.swift */; };
+		ABA3FCE4FC11F176000B5CA7 /* BoundingBoxOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FAED2528CABD424E458FF17 /* BoundingBoxOverlay.swift */; };
+		ACBD1789E8AD660674CD12ED /* SettingsSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97BBACDA6AF5860BFA374178 /* SettingsSheetView.swift */; };
+		CDB7D6A6043DCF10B4DDDDCF /* ParallaxModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = C561E018146D5351A17E9C2E /* ParallaxModels.swift */; };
+		E257409768AAC80B1FE1ECF1 /* ARGuidanceManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A422A77958D3D3C4123DA37E /* ARGuidanceManager.swift */; };
+		E85FD948E0392F1CF8B95EB5 /* ResultWipeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C69AF4AC8251C105F2191D5 /* ResultWipeView.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		1BDC4D345CE1F079504B80F0 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 9DEF9E027A2E07998ECC87A6 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 23381A1C861EBCD909849851;
+			remoteInfo = Parallax;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		0FAED2528CABD424E458FF17 /* BoundingBoxOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoundingBoxOverlay.swift; sourceTree = "<group>"; };
+		2501A0A90907FB7F91026EA3 /* ParallaxGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParallaxGeometry.swift; sourceTree = "<group>"; };
+		274B623364AD49CDB0AC4CEE /* HandoffViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandoffViewModel.swift; sourceTree = "<group>"; };
+		4C69AF4AC8251C105F2191D5 /* ResultWipeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResultWipeView.swift; sourceTree = "<group>"; };
+		4DE879FEEEC05597C7F773A2 /* ParallaxGeometryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParallaxGeometryTests.swift; sourceTree = "<group>"; };
+		55571809BD196EBC942B047C /* HandoffCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HandoffCardView.swift; sourceTree = "<group>"; };
+		66F3B58CA2E3CB59E3944C5F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		70D4DDAC33172426132DE8B1 /* RootHandoffView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootHandoffView.swift; sourceTree = "<group>"; };
+		97BBACDA6AF5860BFA374178 /* SettingsSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSheetView.swift; sourceTree = "<group>"; };
+		A422A77958D3D3C4123DA37E /* ARGuidanceManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ARGuidanceManager.swift; sourceTree = "<group>"; };
+		ABB9D6A3832FC219798AB5C8 /* Parallax.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Parallax.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		ABC685E956332AD82F49805D /* VoiceCueManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceCueManager.swift; sourceTree = "<group>"; };
+		BBA0689B4B5E0D3B1658481E /* ARCameraPreviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ARCameraPreviewView.swift; sourceTree = "<group>"; };
+		C561E018146D5351A17E9C2E /* ParallaxModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParallaxModels.swift; sourceTree = "<group>"; };
+		C7273839976B9F2762AB7E05 /* ParallaxApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParallaxApp.swift; sourceTree = "<group>"; };
+		D91520E042D4D8CB05614E3A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		DB0F628CF31862EF24F77419 /* GuidanceOverlayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuidanceOverlayView.swift; sourceTree = "<group>"; };
+		DC5FC173B46DE213604C6C03 /* AppTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTheme.swift; sourceTree = "<group>"; };
+		DFC92053981900A04BA09F50 /* ParallaxAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParallaxAPIClient.swift; sourceTree = "<group>"; };
+		EF968DE924CFF7E6888F0AFF /* ParallaxTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = ParallaxTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		F0061EC03988F3471AF0CFD1 /* WhyThisCueSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WhyThisCueSheet.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		034678EB6044E59548E2C611 /* Parallax */ = {
+			isa = PBXGroup;
+			children = (
+				D91520E042D4D8CB05614E3A /* Info.plist */,
+				7BA9F1A576A3C509EF810A50 /* App */,
+				C0005B615B22C9FC9A7E02CE /* Models */,
+				653079376A3295C11DE03BF9 /* Resources */,
+				5935D00B90EF8384D46C6E8A /* Services */,
+				A5FEBEDB6169914AF7469DF6 /* ViewModels */,
+				1ACB81EA2C3B592DD7E6398F /* Views */,
+			);
+			path = Parallax;
+			sourceTree = "<group>";
+		};
+		1ACB81EA2C3B592DD7E6398F /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				BBA0689B4B5E0D3B1658481E /* ARCameraPreviewView.swift */,
+				0FAED2528CABD424E458FF17 /* BoundingBoxOverlay.swift */,
+				DB0F628CF31862EF24F77419 /* GuidanceOverlayView.swift */,
+				55571809BD196EBC942B047C /* HandoffCardView.swift */,
+				4C69AF4AC8251C105F2191D5 /* ResultWipeView.swift */,
+				70D4DDAC33172426132DE8B1 /* RootHandoffView.swift */,
+				97BBACDA6AF5860BFA374178 /* SettingsSheetView.swift */,
+				F0061EC03988F3471AF0CFD1 /* WhyThisCueSheet.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		52165CFE335A1480A4D54947 /* ParallaxTests */ = {
+			isa = PBXGroup;
+			children = (
+				4DE879FEEEC05597C7F773A2 /* ParallaxGeometryTests.swift */,
+			);
+			path = ParallaxTests;
+			sourceTree = "<group>";
+		};
+		5935D00B90EF8384D46C6E8A /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				A422A77958D3D3C4123DA37E /* ARGuidanceManager.swift */,
+				DFC92053981900A04BA09F50 /* ParallaxAPIClient.swift */,
+				ABC685E956332AD82F49805D /* VoiceCueManager.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		653079376A3295C11DE03BF9 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				66F3B58CA2E3CB59E3944C5F /* Assets.xcassets */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		67FC62C240E6933FFA159398 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				ABB9D6A3832FC219798AB5C8 /* Parallax.app */,
+				EF968DE924CFF7E6888F0AFF /* ParallaxTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		75393C29EBB7C8C08BB471A6 = {
+			isa = PBXGroup;
+			children = (
+				034678EB6044E59548E2C611 /* Parallax */,
+				52165CFE335A1480A4D54947 /* ParallaxTests */,
+				67FC62C240E6933FFA159398 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		7BA9F1A576A3C509EF810A50 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				DC5FC173B46DE213604C6C03 /* AppTheme.swift */,
+				C7273839976B9F2762AB7E05 /* ParallaxApp.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		A5FEBEDB6169914AF7469DF6 /* ViewModels */ = {
+			isa = PBXGroup;
+			children = (
+				274B623364AD49CDB0AC4CEE /* HandoffViewModel.swift */,
+			);
+			path = ViewModels;
+			sourceTree = "<group>";
+		};
+		C0005B615B22C9FC9A7E02CE /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				2501A0A90907FB7F91026EA3 /* ParallaxGeometry.swift */,
+				C561E018146D5351A17E9C2E /* ParallaxModels.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		23381A1C861EBCD909849851 /* Parallax */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 30BE53919E049A99490921F5 /* Build configuration list for PBXNativeTarget "Parallax" */;
+			buildPhases = (
+				EBD3AE96FAB1C902815C1CAE /* Sources */,
+				A134B0CE627FB738B6FC11C4 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Parallax;
+			packageProductDependencies = (
+			);
+			productName = Parallax;
+			productReference = ABB9D6A3832FC219798AB5C8 /* Parallax.app */;
+			productType = "com.apple.product-type.application";
+		};
+		3796E1E3B0E9A07C3A31978D /* ParallaxTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5BE95D3BE16A8596DB284821 /* Build configuration list for PBXNativeTarget "ParallaxTests" */;
+			buildPhases = (
+				51761E4CE0F1EA8C4216748E /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				04E0465FADBC7C52D2110937 /* PBXTargetDependency */,
+			);
+			name = ParallaxTests;
+			packageProductDependencies = (
+			);
+			productName = ParallaxTests;
+			productReference = EF968DE924CFF7E6888F0AFF /* ParallaxTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		9DEF9E027A2E07998ECC87A6 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					23381A1C861EBCD909849851 = {
+						DevelopmentTeam = DYD2MN6PTA;
+						ProvisioningStyle = Automatic;
+					};
+					3796E1E3B0E9A07C3A31978D = {
+						DevelopmentTeam = DYD2MN6PTA;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = B89EF769D3CCE9F254BA3B79 /* Build configuration list for PBXProject "Parallax" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 75393C29EBB7C8C08BB471A6;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 67FC62C240E6933FFA159398 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				23381A1C861EBCD909849851 /* Parallax */,
+				3796E1E3B0E9A07C3A31978D /* ParallaxTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A134B0CE627FB738B6FC11C4 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				65DB88D20571C8C29D1126F1 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		51761E4CE0F1EA8C4216748E /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9289FCA3A807DF20ABB137E2 /* ParallaxGeometryTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		EBD3AE96FAB1C902815C1CAE /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9F560179AFC7FB9919242AC6 /* ARCameraPreviewView.swift in Sources */,
+				E257409768AAC80B1FE1ECF1 /* ARGuidanceManager.swift in Sources */,
+				59BC03D8FCDF91E8D79A0195 /* AppTheme.swift in Sources */,
+				ABA3FCE4FC11F176000B5CA7 /* BoundingBoxOverlay.swift in Sources */,
+				73984411F7422895BAD18926 /* GuidanceOverlayView.swift in Sources */,
+				1C20449C4E85B6CFF01C3AA5 /* HandoffCardView.swift in Sources */,
+				07FB17809418EEFFE2C49EB1 /* HandoffViewModel.swift in Sources */,
+				5CF16C0B2F7CB126F89A08FA /* ParallaxAPIClient.swift in Sources */,
+				786749D4D8D10AC66BE47410 /* ParallaxApp.swift in Sources */,
+				8F4CF345C5013C07A3EDCDA3 /* ParallaxGeometry.swift in Sources */,
+				CDB7D6A6043DCF10B4DDDDCF /* ParallaxModels.swift in Sources */,
+				E85FD948E0392F1CF8B95EB5 /* ResultWipeView.swift in Sources */,
+				1124E9A5B5EAEF9DA0881A7B /* RootHandoffView.swift in Sources */,
+				ACBD1789E8AD660674CD12ED /* SettingsSheetView.swift in Sources */,
+				A0D49F9F00945287346171CF /* VoiceCueManager.swift in Sources */,
+				599755057D04445CE552A652 /* WhyThisCueSheet.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		04E0465FADBC7C52D2110937 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 23381A1C861EBCD909849851 /* Parallax */;
+			targetProxy = 1BDC4D345CE1F079504B80F0 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		07F883C2B00591CFCB011950 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = DYD2MN6PTA;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.10;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		6957EB5DB0F074B7241548DC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Parallax/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Parallax;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Parallax uses the rear camera and ARKit to lock your reference framing and guide the photographer back to your exact viewpoint.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Parallax saves your matched photos to your Photo Library when you tap Save.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Parallax lets you pick a reference or trial photo from your Photo Library.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UIStatusBarStyle = UIStatusBarStyleLightContent;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				INFOPLIST_KEY_UIViewControllerBasedStatusBarAppearance = NO;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.victorgaya.parallax;
+				PRODUCT_NAME = Parallax;
+				SDKROOT = iphoneos;
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		71C099D4D8D6C052220B0FE9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.victorgaya.parallax.tests;
+				SDKROOT = iphoneos;
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Parallax.app/Parallax";
+			};
+			name = Debug;
+		};
+		89FFD37EB96ED511920F23E1 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = DYD2MN6PTA;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.10;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		D69EB787518D57977FEABC79 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Parallax/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Parallax;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Parallax uses the rear camera and ARKit to lock your reference framing and guide the photographer back to your exact viewpoint.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Parallax saves your matched photos to your Photo Library when you tap Save.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Parallax lets you pick a reference or trial photo from your Photo Library.";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UIStatusBarStyle = UIStatusBarStyleLightContent;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
+				INFOPLIST_KEY_UIViewControllerBasedStatusBarAppearance = NO;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.victorgaya.parallax;
+				PRODUCT_NAME = Parallax;
+				SDKROOT = iphoneos;
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		E54D917F3D4FC2DC5D028033 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.victorgaya.parallax.tests;
+				SDKROOT = iphoneos;
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Parallax.app/Parallax";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		30BE53919E049A99490921F5 /* Build configuration list for PBXNativeTarget "Parallax" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6957EB5DB0F074B7241548DC /* Debug */,
+				D69EB787518D57977FEABC79 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		5BE95D3BE16A8596DB284821 /* Build configuration list for PBXNativeTarget "ParallaxTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				71C099D4D8D6C052220B0FE9 /* Debug */,
+				E54D917F3D4FC2DC5D028033 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		B89EF769D3CCE9F254BA3B79 /* Build configuration list for PBXProject "Parallax" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				89FFD37EB96ED511920F23E1 /* Debug */,
+				07F883C2B00591CFCB011950 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 9DEF9E027A2E07998ECC87A6 /* Project object */;
+}
