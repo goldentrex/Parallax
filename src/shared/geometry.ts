@@ -473,10 +473,10 @@ export function evaluateQualitativeGeometry(
 
   // 1. Check depth parallax split first (S_near vs S_far)
   if (parallaxLog <= -thresholds.parallaxLogThreshold) {
-    // S_near < S_far => trial camera moved AWAY from scene (d < 0) => cue MOVE CLOSER
-    const alsoZoomedIn =
-      Math.log(sFar) >= thresholds.recheckZoomLogThreshold &&
-      sNear >= 1 - thresholds.zoomLogThreshold;
+    // S_near < S_far => trial camera moved AWAY from scene (d < 0) => cue MOVE CLOSER.
+    // Because d < 0 always shrinks Z_far / (Z_far - d) < 1, S_far >= exp(recheckZoomLogThreshold)
+    // mathematically guarantees q > S_far > 1 (zoomed in), even if S_near shrank slightly.
+    const alsoZoomedIn = Math.log(sFar) >= thresholds.recheckZoomLogThreshold;
 
     if (alsoZoomedIn) {
       return {
@@ -509,10 +509,10 @@ export function evaluateQualitativeGeometry(
   }
 
   if (parallaxLog >= thresholds.parallaxLogThreshold) {
-    // S_near > S_far => trial camera moved TOWARD scene (d > 0) => cue STEP BACK
-    const alsoZoomedOut =
-      Math.log(sFar) <= -thresholds.recheckZoomLogThreshold &&
-      sNear <= 1 + thresholds.zoomLogThreshold;
+    // S_near > S_far => trial camera moved TOWARD scene (d > 0) => cue STEP BACK.
+    // Because d > 0 always grows Z_far / (Z_far - d) > 1, S_far <= exp(-recheckZoomLogThreshold)
+    // mathematically guarantees q < S_far < 1 (zoomed out), even if S_near grew slightly.
+    const alsoZoomedOut = Math.log(sFar) <= -thresholds.recheckZoomLogThreshold;
 
     if (alsoZoomedOut) {
       return {
@@ -587,6 +587,21 @@ export function evaluateQualitativeGeometry(
       headline: 'Hold there — framing looks close.',
       why: `Both static anchors match closely in scale (${pctChange(sNear)} near, ${pctChange(sFar)} far) and align in position (mean overlap ${Math.round(meanIoU * 100)}%).`,
       needsManualConfirmation: false,
+      manuallyConfirmed,
+      measurements,
+      thresholdsUsed: thresholds,
+    };
+  }
+
+  // If near and far anchors shifted in opposite directions so net aim shift is near zero
+  // (e.g. lateral sidestep parallax or inconsistent boxes), avoid emitting a bogus 0% re-aim cue.
+  if (Math.hypot(avgDx, avgDy) < 0.015) {
+    return {
+      cueId: 'UNCLEAR_LANDMARK_DISTORTION',
+      severity: 'unclear',
+      headline: 'Confirm the landmark boxes or take a steadier shot.',
+      why: 'The near and far landmarks shifted in opposite directions between photos (possible sideways step or anchor mismatch). Re-confirm anchors or step back into line.',
+      needsManualConfirmation: true,
       manuallyConfirmed,
       measurements,
       thresholdsUsed: thresholds,

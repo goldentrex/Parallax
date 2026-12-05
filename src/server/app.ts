@@ -93,8 +93,17 @@ export function createApp(deps: AppDependencies = {}): Express {
   });
 
   app.get('/api/sample', async (_req, res) => {
-    const info = await getSamplePairInfo();
-    res.status(200).json(info);
+    try {
+      const info = await getSamplePairInfo();
+      res.status(200).json(info);
+    } catch {
+      res.status(500).json({
+        ok: false,
+        code: 'GEMINI_UNAVAILABLE',
+        message: 'Could not load sample metadata.',
+        retryable: true,
+      } satisfies ApiErrorResponse);
+    }
   });
 
   app.get('/api/sample/:slot', async (req: Request, res: Response) => {
@@ -201,9 +210,11 @@ export function createApp(deps: AppDependencies = {}): Express {
         return;
       }
 
+      const refMime = refFile.mimetype?.split(';')[0]?.trim().toLowerCase();
+      const trialMime = trialFile.mimetype?.split(';')[0]?.trim().toLowerCase();
       if (
-        (refFile.mimetype && !ALLOWED_MIMES.has(refFile.mimetype.toLowerCase())) ||
-        (trialFile.mimetype && !ALLOWED_MIMES.has(trialFile.mimetype.toLowerCase()))
+        (refMime && !ALLOWED_MIMES.has(refMime)) ||
+        (trialMime && !ALLOWED_MIMES.has(trialMime))
       ) {
         const body: ApiErrorResponse = {
           ok: false,
@@ -395,25 +406,47 @@ export function createApp(deps: AppDependencies = {}): Express {
     }
 
     ttsCallTimestamps.push(now);
-    const result = await gemini.runTtsSmokeCheck();
+    try {
+      const result = await gemini.runTtsSmokeCheck();
 
-    logSafe(
-      {
-        event: 'tts_smoke_check',
-        method: req.method,
-        path: req.path,
-        status: result.ok ? 200 : 503,
-        durationMs: result.latencyMs,
-        model: result.modelUsed ?? result.modelRequested,
-        backend: result.backend,
-        note: result.ok
-          ? `WAV bytes=${result.byteLength}`
-          : result.error ?? result.primaryError,
-      },
-      logSink
-    );
+      logSafe(
+        {
+          event: 'tts_smoke_check',
+          method: req.method,
+          path: req.path,
+          status: result.ok ? 200 : 503,
+          durationMs: result.latencyMs,
+          model: result.modelUsed ?? result.modelRequested,
+          backend: result.backend,
+          note: result.ok
+            ? `WAV bytes=${result.byteLength}`
+            : result.error ?? result.primaryError,
+        },
+        logSink
+      );
 
-    res.status(result.ok ? 200 : 503).json(result);
+      res.status(result.ok ? 200 : 503).json(result);
+    } catch (err) {
+      logSafe(
+        {
+          event: 'tts_smoke_check_error',
+          method: req.method,
+          path: req.path,
+          status: 503,
+          model: config.ttsModel,
+          backend: config.backend,
+          errorCode: 'GEMINI_UNAVAILABLE',
+          note: err instanceof Error ? err.message : 'Unexpected TTS error',
+        },
+        logSink
+      );
+      res.status(503).json({
+        ok: false,
+        code: 'GEMINI_UNAVAILABLE',
+        message: 'TTS smoke check failed unexpectedly.',
+        retryable: true,
+      } satisfies ApiErrorResponse);
+    }
   });
 
   // Prompt 4A: Deterministic fixed-phrase Gemini TTS cue endpoint (strict cueId allowlist + in-memory WAV cache)
@@ -522,6 +555,26 @@ export function createApp(deps: AppDependencies = {}): Express {
 
   // Catch-all error handler that never leaks stack traces or request payloads
   app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+    const bodyErr = err as { type?: string; status?: number };
+    if (bodyErr?.type === 'entity.parse.failed' || bodyErr?.status === 400) {
+      res.status(400).json({
+        ok: false,
+        code: 'INVALID_UPLOAD',
+        message: 'Malformed JSON request body.',
+        retryable: false,
+      } satisfies ApiErrorResponse);
+      return;
+    }
+    if (bodyErr?.type === 'entity.too.large' || bodyErr?.status === 413) {
+      res.status(413).json({
+        ok: false,
+        code: 'FILE_TOO_LARGE',
+        message: 'Request payload is too large.',
+        retryable: false,
+      } satisfies ApiErrorResponse);
+      return;
+    }
+
     logSafe(
       {
         event: 'unhandled_server_error',

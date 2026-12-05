@@ -171,9 +171,15 @@ export function parseAndValidateLandmarkJson(
     trialImage: { width: number; height: number };
   }
 ): CompareSuccessResponse {
+  const cleanedJsonText = rawJsonText
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
   let parsedJson: unknown;
   try {
-    parsedJson = JSON.parse(rawJsonText);
+    parsedJson = JSON.parse(cleanedJsonText);
   } catch {
     throw new GeminiUnusableResultError(
       'Gemini returned malformed JSON. Please retry the comparison.'
@@ -206,6 +212,10 @@ export function parseAndValidateLandmarkJson(
   const farValidation = validateLandmarkPair(data.farLandmark, 'Far landmark');
 
   if (!nearValidation.valid || !nearValidation.landmark) {
+    const notes = [nearValidation.reason ?? 'Near landmark validation failed'];
+    if (!farValidation.valid) {
+      notes.push(farValidation.reason ?? 'Far landmark validation failed');
+    }
     return {
       ok: true,
       matched: false,
@@ -216,7 +226,7 @@ export function parseAndValidateLandmarkJson(
       trialImage: meta.trialImage,
       nearLandmark: null,
       farLandmark: null,
-      validationNotes: [nearValidation.reason ?? 'Near landmark validation failed'],
+      validationNotes: notes,
     };
   }
 
@@ -395,54 +405,58 @@ export function createGeminiService(config: ServerConfig): GeminiService {
           );
         }
         const ai = createDeveloperClient();
-        const interaction = await Promise.race([
-          ai.interactions.create({
-            model: config.visionModel,
-            store: false,
-            system_instruction: SYSTEM_INSTRUCTION,
-            input: [
-              {
-                type: 'text',
-                text: 'IMAGE 1 — REFERENCE PHOTO (target framing locked by the user):',
-              },
-              {
-                type: 'image',
-                mime_type: 'image/jpeg',
-                data: refBase64,
-              },
-              {
-                type: 'text',
-                text: 'IMAGE 2 — TRIAL PHOTO (handoff attempt to compare against Image 1):',
-              },
-              {
-                type: 'image',
-                mime_type: 'image/jpeg',
-                data: trialBase64,
-              },
-              { type: 'text', text: USER_PROMPT },
-            ],
-            generation_config: {
-              temperature: 0.1,
-            },
-            response_format: {
-              type: 'text',
-              mime_type: 'application/json',
-              schema: LANDMARK_JSON_SCHEMA,
-            },
-          }),
-          new Promise<never>((_, reject) => {
-            abortSignal.addEventListener(
-              'abort',
-              () =>
-                reject(
-                  new GeminiTimeoutError(
-                    `Gemini comparison timed out after ${config.compareTimeoutMs}ms.`
-                  )
-                ),
-              { once: true }
-            );
-          }),
-        ]);
+        const interaction = await withTransientRetry(
+          () =>
+            Promise.race([
+              ai.interactions.create({
+                model: config.visionModel,
+                store: false,
+                system_instruction: SYSTEM_INSTRUCTION,
+                input: [
+                  {
+                    type: 'text',
+                    text: 'IMAGE 1 — REFERENCE PHOTO (target framing locked by the user):',
+                  },
+                  {
+                    type: 'image',
+                    mime_type: 'image/jpeg',
+                    data: refBase64,
+                  },
+                  {
+                    type: 'text',
+                    text: 'IMAGE 2 — TRIAL PHOTO (handoff attempt to compare against Image 1):',
+                  },
+                  {
+                    type: 'image',
+                    mime_type: 'image/jpeg',
+                    data: trialBase64,
+                  },
+                  { type: 'text', text: USER_PROMPT },
+                ],
+                generation_config: {
+                  temperature: 0.1,
+                },
+                response_format: {
+                  type: 'text',
+                  mime_type: 'application/json',
+                  schema: LANDMARK_JSON_SCHEMA,
+                },
+              }),
+              new Promise<never>((_, reject) => {
+                abortSignal.addEventListener(
+                  'abort',
+                  () =>
+                    reject(
+                      new GeminiTimeoutError(
+                        `Gemini comparison timed out after ${config.compareTimeoutMs}ms.`
+                      )
+                    ),
+                  { once: true }
+                );
+              }),
+            ]),
+          abortSignal
+        );
 
         rawText = interaction.output_text?.trim() ?? '';
         if (!rawText) {
@@ -516,40 +530,44 @@ export function createGeminiService(config: ServerConfig): GeminiService {
         );
       }
       const ai = createDeveloperClient('v1beta');
-      const interaction = await Promise.race([
-        ai.interactions.create({
-          model,
-          store: false,
-          input: [
-            {
-              type: 'user_input',
-              content: [
+      const interaction = await withTransientRetry(
+        () =>
+          Promise.race([
+            ai.interactions.create({
+              model,
+              store: false,
+              input: [
                 {
-                  type: 'text',
-                  text: phrase,
-                  annotations: [
+                  type: 'user_input',
+                  content: [
                     {
-                      type: 'speech_metadata',
-                      style: 'calm, clear, and helpful',
+                      type: 'text',
+                      text: phrase,
+                      annotations: [
+                        {
+                          type: 'speech_metadata',
+                          style: 'calm, clear, and helpful',
+                        },
+                      ],
                     },
                   ],
                 },
               ],
-            },
-          ],
-          response_format: { type: 'audio' },
-          generation_config: {
-            speech_config: [{ voice: 'Kore' }],
-          },
-        }),
-        new Promise<never>((_, reject) => {
-          abortSignal.addEventListener(
-            'abort',
-            () => reject(new GeminiTimeoutError('Gemini TTS request timed out.')),
-            { once: true }
-          );
-        }),
-      ]);
+              response_format: { type: 'audio' },
+              generation_config: {
+                speech_config: [{ voice: 'Kore' }],
+              },
+            }),
+            new Promise<never>((_, reject) => {
+              abortSignal.addEventListener(
+                'abort',
+                () => reject(new GeminiTimeoutError('Gemini TTS request timed out.')),
+                { once: true }
+              );
+            }),
+          ]),
+        abortSignal
+      );
 
       const b64 = interaction.output_audio?.data;
       const rawMime = interaction.output_audio?.mime_type ?? 'audio/wav';
@@ -558,6 +576,9 @@ export function createGeminiService(config: ServerConfig): GeminiService {
       }
       const rawBytes = Buffer.from(b64, 'base64');
       const wavBuffer = ensureWavBuffer(rawBytes, rawMime);
+      if (!isRiffWave(wavBuffer) || wavBuffer.byteLength <= 100) {
+        throw new Error(`Model "${model}" returned empty or invalid WAV audio.`);
+      }
       return { wavBuffer, mimeType: 'audio/wav' };
     }
 
@@ -618,6 +639,11 @@ export function createGeminiService(config: ServerConfig): GeminiService {
 
         const rawBytes = Buffer.from(inlineBase64, 'base64');
         const wavBuffer = ensureWavBuffer(rawBytes, inlineMime);
+        if (!isRiffWave(wavBuffer) || wavBuffer.byteLength <= 100) {
+          throw new Error(
+            `Model "${model}" in location "${loc}" returned empty or invalid WAV audio.`
+          );
+        }
         return { wavBuffer, mimeType: 'audio/wav' };
       } catch (err) {
         lastError = err;

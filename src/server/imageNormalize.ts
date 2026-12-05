@@ -49,19 +49,29 @@ export async function normalizeUploadedImage(
     );
   }
 
-  const { data, info } = await sharp(rawBuffer, {
-    failOn: 'error',
-    limitInputPixels: 64_000_000,
-  })
-    .rotate() // Auto-orients according to EXIF tag and resets orientation to 1
-    .resize({
-      width: maxDimension,
-      height: maxDimension,
-      fit: 'inside',
-      withoutEnlargement: true,
+  let data: Buffer;
+  let info: sharp.OutputInfo;
+  try {
+    const output = await sharp(rawBuffer, {
+      failOn: 'error',
+      limitInputPixels: 64_000_000,
     })
-    .jpeg({ quality: 90 })
-    .toBuffer({ resolveWithObject: true });
+      .rotate() // Auto-orients according to EXIF tag and resets orientation to 1
+      .resize({
+        width: maxDimension,
+        height: maxDimension,
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+      .jpeg({ quality: 90 })
+      .toBuffer({ resolveWithObject: true });
+    data = output.data;
+    info = output.info;
+  } catch {
+    throw new UnsupportedImageError(
+      'Unable to decode image. The file may be truncated or corrupted.'
+    );
+  }
 
   return {
     buffer: data,

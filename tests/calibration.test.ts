@@ -168,4 +168,36 @@ describe('Prompt 3 calibrated axial pinhole solver', () => {
     expect(res.fallbackToQualitative).toBe(true);
     expect(res.reason?.toLowerCase()).toContain('singular');
   });
+
+  it('rejects invalid image dimensions and invalid scaleUncertaintyRatio cleanly', () => {
+    const badDims = solveCalibratedAxialMotion(
+      [
+        { label: 'near', referenceDepthMeters: 0.6, scale: 1.0 },
+        { label: 'far', referenceDepthMeters: 1.2, scale: 1.2 },
+      ],
+      { referenceImage: { width: 0, height: 900 }, trialImage: IMG_4_3 }
+    );
+    expect(badDims.ok).toBe(false);
+    expect(badDims.fallbackToQualitative).toBe(true);
+    expect(badDims.reason?.toLowerCase()).toContain('dimensions');
+
+    const badNoise = solveCalibratedAxialMotion([
+      { label: 'near', referenceDepthMeters: 0.6, scale: 1.0, scaleUncertaintyRatio: 0.9 },
+      { label: 'far', referenceDepthMeters: 1.2, scale: 1.2 },
+    ]);
+    expect(badNoise.ok).toBe(false);
+    expect(badNoise.reason?.toLowerCase()).toContain('uncertainty');
+  });
+
+  it('never prints Infinity% when a held-out subfit is unsolvable', () => {
+    // 2 landmarks have S_i/Z_i = 1.0 (near-singular when 3rd is held out!)
+    const res = solveCalibratedAxialMotion([
+      { label: 'near prop', referenceDepthMeters: 0.6, scale: 0.6 },
+      { label: 'mid prop', referenceDepthMeters: 1.2, scale: 1.2 },
+      { label: 'far wall', referenceDepthMeters: 2.4, scale: 1.3 },
+    ]);
+    expect(res.ok).toBe(false);
+    expect(res.fallbackToQualitative).toBe(true);
+    expect(res.reason).not.toContain('Infinity%');
+  });
 });

@@ -3,7 +3,11 @@ import request from 'supertest';
 import sharp from 'sharp';
 import { createApp } from '../src/server/app.js';
 import { loadConfig } from '../src/server/config.js';
-import { GeminiTimeoutError, type GeminiService } from '../src/server/gemini.js';
+import {
+  GeminiTimeoutError,
+  GeminiUnusableResultError,
+  type GeminiService,
+} from '../src/server/gemini.js';
 import { ensureWavBuffer, isRiffWave } from '../src/server/wav.js';
 
 async function makeTestJpeg(width = 400, height = 300): Promise<Buffer> {
@@ -163,5 +167,69 @@ describe('Parallax M1 API routes', () => {
     expect(timeoutRes.status).toBe(504);
     expect(timeoutRes.body.code).toBe('GEMINI_TIMEOUT');
     expect(timeoutRes.body.retryable).toBe(true);
+  });
+
+  it('handles missing files, unsupported MIME, parameterized MIME, malformed JSON, and unusable Gemini responses with Cache-Control: no-store', async () => {
+    const unusableGemini: GeminiService = {
+      async compareTwoPhotos() {
+        throw new GeminiUnusableResultError('Gemini returned malformed JSON.');
+      },
+      async runTtsSmokeCheck() {
+        throw new Error('TTS boom');
+      },
+      async synthesizePhrase() {
+        throw new Error('Upstream TTS down');
+      },
+    };
+
+    const app = createApp({
+      config: loadConfig({}),
+      gemini: unusableGemini,
+      logSink: () => {},
+    });
+
+    const img = await makeTestJpeg(400, 300);
+
+    // Missing trial file -> 400
+    const missingRes = await request(app)
+      .post('/api/compare')
+      .attach('reference', img, { filename: 'ref.jpg', contentType: 'image/jpeg' });
+    expect(missingRes.status).toBe(400);
+    expect(missingRes.body.code).toBe('INVALID_UPLOAD');
+    expect(missingRes.headers['cache-control']).toContain('no-store');
+
+    // Unsupported MIME -> 415
+    const badMimeRes = await request(app)
+      .post('/api/compare')
+      .attach('reference', img, { filename: 'ref.jpg', contentType: 'image/jpeg' })
+      .attach('trial', Buffer.from('hello'), { filename: 'note.txt', contentType: 'text/plain' });
+    expect(badMimeRes.status).toBe(415);
+    expect(badMimeRes.body.code).toBe('UNSUPPORTED_MEDIA');
+    expect(badMimeRes.headers['cache-control']).toContain('no-store');
+
+    // Parameterized MIME accepted -> reaches Gemini -> 502 UNUSABLE_RESULT
+    const unusableRes = await request(app)
+      .post('/api/compare')
+      .attach('reference', img, { filename: 'ref.jpg', contentType: 'image/jpeg; charset=binary' })
+      .attach('trial', img, { filename: 'trial.jpg', contentType: 'image/jpeg' });
+    expect(unusableRes.status).toBe(502);
+    expect(unusableRes.body.code).toBe('UNUSABLE_RESULT');
+    expect(unusableRes.headers['cache-control']).toContain('no-store');
+
+    // Malformed JSON to /api/voice/cue -> 400 (not 500)
+    const malformedJsonRes = await request(app)
+      .post('/api/voice/cue')
+      .set('Content-Type', 'application/json')
+      .send('{"cueId":');
+    expect(malformedJsonRes.status).toBe(400);
+    expect(malformedJsonRes.body.code).toBe('INVALID_UPLOAD');
+
+    // TTS synthesis failure -> 503 without unhandled rejection
+    const ttsFailRes = await request(app)
+      .post('/api/voice/cue')
+      .send({ cueId: 'MOVE_CLOSER' });
+    expect(ttsFailRes.status).toBe(503);
+    expect(ttsFailRes.body.code).toBe('GEMINI_UNAVAILABLE');
+    expect(ttsFailRes.headers['cache-control']).toContain('no-store');
   });
 });

@@ -384,15 +384,36 @@ export function solveCalibratedAxialMotion(
     );
   }
 
-  // If image dimensions are provided, enforce matching aspect/framing first
-  if (options.referenceImage && options.trialImage) {
-    const aspectRef = options.referenceImage.width / options.referenceImage.height;
-    const aspectTrial = options.trialImage.width / options.trialImage.height;
-    if (Math.abs(Math.log(aspectTrial / aspectRef)) > 0.08) {
-      return makeUnstableResult(
-        'Reference and trial photos have different aspect ratios or crops; calibrated math requires comparable framing.',
-        []
-      );
+  // If image dimensions are provided, enforce valid dimensions and matching aspect/framing first
+  if (options.referenceImage || options.trialImage) {
+    const refOk =
+      !!options.referenceImage &&
+      Number.isFinite(options.referenceImage.width) &&
+      Number.isFinite(options.referenceImage.height) &&
+      options.referenceImage.width > 0 &&
+      options.referenceImage.height > 0;
+    const trialOk =
+      !!options.trialImage &&
+      Number.isFinite(options.trialImage.width) &&
+      Number.isFinite(options.trialImage.height) &&
+      options.trialImage.width > 0 &&
+      options.trialImage.height > 0;
+
+    if (options.referenceImage && !refOk) {
+      return makeUnstableResult('Reference image dimensions are invalid.', []);
+    }
+    if (options.trialImage && !trialOk) {
+      return makeUnstableResult('Trial image dimensions are invalid.', []);
+    }
+    if (refOk && trialOk && options.referenceImage && options.trialImage) {
+      const aspectRef = options.referenceImage.width / options.referenceImage.height;
+      const aspectTrial = options.trialImage.width / options.trialImage.height;
+      if (Math.abs(Math.log(aspectTrial / aspectRef)) > 0.08) {
+        return makeUnstableResult(
+          'Reference and trial photos have different aspect ratios or crops; calibrated math requires comparable framing.',
+          []
+        );
+      }
     }
   }
 
@@ -409,6 +430,18 @@ export function solveCalibratedAxialMotion(
     let scale: number;
     let noiseRatio: number;
     let boxAspectLogDiff = 0;
+
+    if (
+      lm.scaleUncertaintyRatio !== undefined &&
+      (!Number.isFinite(lm.scaleUncertaintyRatio) ||
+        lm.scaleUncertaintyRatio <= 0 ||
+        lm.scaleUncertaintyRatio >= 0.5)
+    ) {
+      return makeUnstableResult(
+        `Landmark "${lm.label}" has an invalid scale uncertainty (${lm.scaleUncertaintyRatio}).`,
+        []
+      );
+    }
 
     if (typeof lm.scale === 'number') {
       if (!Number.isFinite(lm.scale) || lm.scale <= 0) {
@@ -508,7 +541,7 @@ export function solveCalibratedAxialMotion(
         displacementMeters: primary.d,
         forwardCorrectionMeters: -primary.d,
         effectiveZoomRatioQ: primary.q,
-        restoreEffectiveZoomFactor: 1 / primary.q,
+        restoreEffectiveZoomFactor: primary.q > 0 ? 1 / primary.q : null,
       },
       qualFallback
     );
@@ -549,8 +582,11 @@ export function solveCalibratedAxialMotion(
 
     const inconsistent = heldOutChecks.find((c) => !c.consistent);
     if (inconsistent) {
+      const errorDesc = Number.isFinite(inconsistent.relativeError)
+        ? `disagreed with the other landmarks by ${Math.round(inconsistent.relativeError * 100)}% in apparent scale`
+        : 'could not be predicted consistently from the other landmarks';
       return makeUnstableResult(
-        `Multi-landmark consistency check failed: "${inconsistent.label}" disagreed with the other landmarks by ${Math.round(inconsistent.relativeError * 100)}% in apparent scale. Re-confirm landmark boxes or depths.`,
+        `Multi-landmark consistency check failed: "${inconsistent.label}" ${errorDesc}. Re-confirm landmark boxes or depths.`,
         measuredLandmarks,
         {
           displacementMeters: primary.d,
@@ -672,7 +708,13 @@ export function solveCalibratedAxialMotion(
 
   const forwardCorrection = -primary.d; // positive => move forward/closer
   const restoreZoomFactor = 1 / primary.q;
-  const roundedMove = roundToStep(Math.abs(forwardCorrection), cfg.distanceRoundingMeters);
+  const rawRoundedMove = roundToStep(
+    Math.abs(forwardCorrection),
+    cfg.distanceRoundingMeters
+  );
+  const roundedMove = isZoomOnly
+    ? 0
+    : Math.max(cfg.distanceRoundingMeters, rawRoundedMove);
   const roundedRestoreZoom = Math.round(restoreZoomFactor * 100) / 100;
 
   let moveDirection: 'forward' | 'backward' | 'hold';

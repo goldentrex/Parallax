@@ -251,4 +251,92 @@ describe('Prompt 2 qualitative geometry engine', () => {
     expect(res.cueId).toBe('UNCLEAR_LANDMARK_DISTORTION');
     expect(res.needsManualConfirmation).toBe(true);
   });
+
+  it('detects mixed move+zoom even under partial zoom compensation (both directions)', () => {
+    // Stepped far back AND zoomed in partially: S_near = 0.87 (< 0.94), S_far = 1.18 (> 1.073)
+    const closerAndWiden = evaluateQualitativeGeometry({
+      referenceImage: IMG_4_3,
+      trialImage: IMG_4_3,
+      nearLandmark: {
+        label: 'striped coffee box',
+        referenceBox: REF_NEAR,
+        trialBox: scaleBoxAroundCenter(REF_NEAR, 0.87),
+      },
+      farLandmark: {
+        label: 'framed wall poster',
+        referenceBox: REF_FAR,
+        trialBox: scaleBoxAroundCenter(REF_FAR, 1.18),
+      },
+    });
+    expect(closerAndWiden.cueId).toBe('MOVE_CLOSER_AND_WIDEN');
+
+    // Stepped closer AND zoomed out partially: S_near = 1.15 (> 1.06), S_far = 0.85 (< 0.93)
+    const backAndZoomIn = evaluateQualitativeGeometry({
+      referenceImage: IMG_4_3,
+      trialImage: IMG_4_3,
+      nearLandmark: {
+        label: 'striped coffee box',
+        referenceBox: REF_NEAR,
+        trialBox: scaleBoxAroundCenter(REF_NEAR, 1.15),
+      },
+      farLandmark: {
+        label: 'framed wall poster',
+        referenceBox: REF_FAR,
+        trialBox: scaleBoxAroundCenter(REF_FAR, 0.85),
+      },
+    });
+    expect(backAndZoomIn.cueId).toBe('MOVE_BACK_AND_ZOOM_IN');
+  });
+
+  it('flags opposing near/far lateral shift instead of emitting a 0% REFRAME_LEFT cue', () => {
+    const res = evaluateQualitativeGeometry({
+      referenceImage: IMG_4_3,
+      trialImage: IMG_4_3,
+      nearLandmark: {
+        label: 'stone bollard',
+        referenceBox: REF_NEAR,
+        trialBox: scaleBoxAroundCenter(REF_NEAR, 1.0, 90, 0),
+      },
+      farLandmark: {
+        label: 'clock tower arch',
+        referenceBox: REF_FAR,
+        trialBox: scaleBoxAroundCenter(REF_FAR, 1.0, -90, 0),
+      },
+    });
+
+    expect(res.cueId).toBe('UNCLEAR_LANDMARK_DISTORTION');
+    expect(res.severity).toBe('unclear');
+    expect(res.needsManualConfirmation).toBe(true);
+  });
+
+  it('recalculates cleanly after manual anchor confirmation from an initially missing-anchor result', () => {
+    const initial = evaluateQualitativeGeometry({
+      referenceImage: { width: 1200, height: 1600 },
+      trialImage: { width: 1200, height: 1600 },
+      nearLandmark: null,
+      farLandmark: null,
+    });
+    expect(initial.cueId).toBe('UNCLEAR_MISSING_ANCHOR');
+    expect(initial.needsManualConfirmation).toBe(true);
+
+    const recalculated = evaluateQualitativeGeometry({
+      referenceImage: { width: 1200, height: 1600 },
+      trialImage: { width: 1200, height: 1600 },
+      nearLandmark: {
+        label: 'Cafe chalkboard',
+        referenceBox: REF_NEAR,
+        trialBox: scaleBoxAroundCenter(REF_NEAR, 1.0),
+        manuallyConfirmed: true,
+      },
+      farLandmark: {
+        label: 'Clock tower',
+        referenceBox: REF_FAR,
+        trialBox: scaleBoxAroundCenter(REF_FAR, 1.2),
+        manuallyConfirmed: true,
+      },
+    });
+    expect(recalculated.cueId).toBe('MOVE_CLOSER_AND_WIDEN');
+    expect(recalculated.manuallyConfirmed).toBe(true);
+    expect(recalculated.needsManualConfirmation).toBe(false);
+  });
 });

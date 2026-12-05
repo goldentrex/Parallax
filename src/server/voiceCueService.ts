@@ -24,7 +24,7 @@ const MAX_AUDIO_BYTES = 512 * 1024; // 512 KB cap for a short single-speaker cue
 
 function isValidRiffWave(buf: Buffer): boolean {
   return (
-    buf.byteLength >= 44 &&
+    buf.byteLength > 44 &&
     buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
     buf.subarray(8, 12).toString('ascii') === 'WAVE'
   );
@@ -67,23 +67,24 @@ export class VoiceCueService {
     let pending = this.inflight.get(cueId);
     if (!pending) {
       pending = (async () => {
-        const synthesized = await this.synthesizePhrase(phrase);
-        if (!isValidRiffWave(synthesized.wavBuffer)) {
-          throw new Error('Synthesized TTS output was not a valid RIFF/WAVE buffer.');
+        try {
+          const synthesized = await this.synthesizePhrase(phrase);
+          if (!isValidRiffWave(synthesized.wavBuffer)) {
+            throw new Error('Synthesized TTS output was not a valid RIFF/WAVE buffer.');
+          }
+          if (synthesized.wavBuffer.byteLength > MAX_AUDIO_BYTES) {
+            throw new Error(
+              `Synthesized TTS audio exceeded max bound (${synthesized.wavBuffer.byteLength} bytes).`
+            );
+          }
+          this.cache.set(cueId, synthesized);
+          return synthesized;
+        } finally {
+          this.inflight.delete(cueId);
         }
-        if (synthesized.wavBuffer.byteLength > MAX_AUDIO_BYTES) {
-          throw new Error(
-            `Synthesized TTS audio exceeded max bound (${synthesized.wavBuffer.byteLength} bytes).`
-          );
-        }
-        this.cache.set(cueId, synthesized);
-        return synthesized;
       })();
 
       this.inflight.set(cueId, pending);
-      pending.finally(() => {
-        this.inflight.delete(cueId);
-      });
     }
 
     const resolved = await pending;

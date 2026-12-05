@@ -17,7 +17,7 @@ const FLOAT_OVERSHOOT_TOLERANCE = 8; // Allow tiny float rounding like -1 or 100
 const EDGE_CLIP_MARGIN = 3; // Flag boxes flush against image border [0..3] or [997..1000]
 
 const BANNED_ANCHOR_PATTERNS = [
-  /\b(person|people|human|man|woman|boy|girl|child|pedestrian|tourist|friend|subject|face|head|hand|arm|leg|body|shirt|jacket|dress|hair|selfie)\b/i,
+  /\b(person|people|human|man|woman|boy|girl|child|pedestrian|tourist|friend|subject|face|head|hand|arm|leg|body|shirt|jacket|dress|hair|selfie|pose)\b/i,
   /\b(reflection|mirror\s+image|glare|shadow|silhouette|cloud|wave|water\s+ripple|car\s+moving|passing\s+vehicle|bird|dog|cat)\b/i,
 ];
 
@@ -32,8 +32,9 @@ function clamp0to1000(value: number): number {
 export function validateAndNormalizeBox2d(
   raw: unknown,
   contextLabel: string,
-  options: { rejectClippedEdges?: boolean } = { rejectClippedEdges: true }
+  options: { rejectClippedEdges?: boolean } = {}
 ): BoxValidationResult {
+  const rejectClippedEdges = options.rejectClippedEdges ?? true;
   if (!Array.isArray(raw) || raw.length !== 4) {
     return {
       valid: false,
@@ -66,10 +67,9 @@ export function validateAndNormalizeBox2d(
   }
 
   if (
-    rawYmin < -FLOAT_OVERSHOOT_TOLERANCE ||
-    rawXmin < -FLOAT_OVERSHOOT_TOLERANCE ||
-    rawYmax > 1000 + FLOAT_OVERSHOOT_TOLERANCE ||
-    rawXmax > 1000 + FLOAT_OVERSHOOT_TOLERANCE
+    nums.some(
+      (n) => n < -FLOAT_OVERSHOOT_TOLERANCE || n > 1000 + FLOAT_OVERSHOOT_TOLERANCE
+    )
   ) {
     return {
       valid: false,
@@ -106,7 +106,7 @@ export function validateAndNormalizeBox2d(
     };
   }
 
-  if (options.rejectClippedEdges) {
+  if (rejectClippedEdges) {
     const touchesTop = ymin <= EDGE_CLIP_MARGIN;
     const touchesLeft = xmin <= EDGE_CLIP_MARGIN;
     const touchesBottom = ymax >= 1000 - EDGE_CLIP_MARGIN;

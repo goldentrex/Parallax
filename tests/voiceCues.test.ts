@@ -66,6 +66,35 @@ describe('Prompt 4A VoiceCueService (server-side allowlist + WAV cache)', () => 
       expect(phrase.length).toBeLessThan(80);
     }
   });
+
+  it('rejects empty 44-byte WAV headers and recovers cleanly after a transient synthesis failure', async () => {
+    let attempt = 0;
+    const synthesize = vi.fn(async () => {
+      attempt += 1;
+      if (attempt === 1) {
+        throw new Error('Transient TTS outage');
+      }
+      if (attempt === 2) {
+        return { wavBuffer: makeFakeWav(0), modelUsed: 'gemini-3.8-flash-lite-tts' };
+      }
+      return { wavBuffer: makeFakeWav(128), modelUsed: 'gemini-3.8-flash-lite-tts' };
+    });
+
+    const svc = new VoiceCueService(synthesize);
+
+    // First call fails -> must not cache and must clear inflight
+    await expect(svc.getCueAudio('ZOOM_IN')).rejects.toThrow('Transient TTS outage');
+    expect(svc.getCacheSize()).toBe(0);
+
+    // Second call returns empty 44-byte WAV -> rejected and not cached
+    await expect(svc.getCueAudio('ZOOM_IN')).rejects.toThrow('valid RIFF/WAVE');
+    expect(svc.getCacheSize()).toBe(0);
+
+    // Third call succeeds and caches
+    const ok = await svc.getCueAudio('ZOOM_IN');
+    expect(ok.cache).toBe('MISS');
+    expect(svc.getCacheSize()).toBe(1);
+  });
 });
 
 describe('Prompt 4A browser VoiceCuePlayer (stale cancellation, mute, Safari fallback, Replay)', () => {

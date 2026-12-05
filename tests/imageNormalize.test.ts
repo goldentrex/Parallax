@@ -38,4 +38,28 @@ describe('normalizeUploadedImage', () => {
       normalizeUploadedImage(Buffer.from('not-an-image-payload'))
     ).rejects.toBeInstanceOf(UnsupportedImageError);
   });
+
+  it('rejects truncated JPEG streams as UnsupportedImageError and downscales oversized images', async () => {
+    const validJpeg = await sharp({
+      create: {
+        width: 2400,
+        height: 1600,
+        channels: 3,
+        background: { r: 90, g: 130, b: 170 },
+      },
+    })
+      .jpeg({ quality: 90 })
+      .toBuffer();
+
+    // Downscale preserves aspect ratio
+    const scaled = await normalizeUploadedImage(validJpeg, 1200);
+    expect(scaled.width).toBe(1200);
+    expect(scaled.height).toBe(800);
+
+    // Truncated stream (header intact, body truncated) must throw UnsupportedImageError
+    const truncated = validJpeg.subarray(0, Math.floor(validJpeg.byteLength / 3));
+    await expect(normalizeUploadedImage(truncated, 1600)).rejects.toBeInstanceOf(
+      UnsupportedImageError
+    );
+  });
 });
