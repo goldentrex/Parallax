@@ -113,11 +113,11 @@ const AnchorFrame: React.FC<AnchorFrameProps> = ({
                 const h = ymax - ymin;
                 const cx = (xmin + xmax) / 2;
                 const cy = (ymin + ymax) / 2;
-                const color = item.role === 'near' ? '#22d3ee' : '#fbbf24';
+                const color = item.role === 'near' ? '#5AC8FA' : '#FFD60A';
                 const fill =
                   item.role === 'near'
-                    ? 'rgba(34, 211, 238, 0.12)'
-                    : 'rgba(251, 191, 36, 0.12)';
+                    ? 'rgba(90, 200, 250, 0.1)'
+                    : 'rgba(255, 214, 10, 0.1)';
                 const arm = Math.max(18, Math.min(34, Math.min(w, h) * 0.25));
 
                 return (
@@ -575,7 +575,7 @@ export const TechnicalView: React.FC<TechnicalViewProps> = ({
               <line x1={0} y1={-90} x2={0} y2={90} className="tech-reticle-axis" />
 
               {/* Origin dot */}
-              <circle cx={0} cy={0} r={2.5} fill="#64748b" />
+              <circle cx={0} cy={0} r={2.5} fill="#86868b" />
 
               {/* FAR vector */}
               {farPt && (
@@ -585,7 +585,7 @@ export const TechnicalView: React.FC<TechnicalViewProps> = ({
                     y1={0}
                     x2={farPt.x}
                     y2={farPt.y}
-                    stroke="#fbbf24"
+                    stroke="#d97706"
                     strokeWidth={2.5}
                     strokeLinecap="round"
                   />
@@ -593,8 +593,8 @@ export const TechnicalView: React.FC<TechnicalViewProps> = ({
                     cx={farPt.x}
                     cy={farPt.y}
                     r={6}
-                    fill="#fbbf24"
-                    stroke="#05070a"
+                    fill="#d97706"
+                    stroke="#ffffff"
                     strokeWidth={2}
                   />
                 </g>
@@ -608,7 +608,7 @@ export const TechnicalView: React.FC<TechnicalViewProps> = ({
                     y1={0}
                     x2={nearPt.x}
                     y2={nearPt.y}
-                    stroke="#22d3ee"
+                    stroke="#007aff"
                     strokeWidth={2.5}
                     strokeLinecap="round"
                   />
@@ -616,8 +616,8 @@ export const TechnicalView: React.FC<TechnicalViewProps> = ({
                     cx={nearPt.x}
                     cy={nearPt.y}
                     r={6}
-                    fill="#22d3ee"
-                    stroke="#05070a"
+                    fill="#007aff"
+                    stroke="#ffffff"
                     strokeWidth={2}
                   />
                 </g>

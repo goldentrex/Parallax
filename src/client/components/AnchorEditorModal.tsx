@@ -507,95 +507,44 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
       {
         role: 'near',
         box: nearBox,
-        color: '#22d3ee',
+        color: '#5AC8FA',
         fill:
           activeRole === 'near'
-            ? 'rgba(34, 211, 238, 0.22)'
-            : 'rgba(34, 211, 238, 0.09)',
+            ? 'rgba(90, 200, 250, 0.2)'
+            : 'rgba(90, 200, 250, 0.08)',
         tag: `NEAR · ${nearLabel.trim() || 'Anchor'}`,
       },
       {
         role: 'far',
         box: farBox,
-        color: '#fbbf24',
+        color: '#FFD60A',
         fill:
           activeRole === 'far'
-            ? 'rgba(251, 191, 36, 0.22)'
-            : 'rgba(251, 191, 36, 0.09)',
+            ? 'rgba(255, 214, 10, 0.2)'
+            : 'rgba(255, 214, 10, 0.08)',
         tag: `FAR · ${farLabel.trim() || 'Anchor'}`,
       },
     ];
 
     return (
       <div
-        className={`anchor-ed-panel ${isFocusedSide ? 'is-focused' : ''}`}
-        style={{
-          background: '#0b0d10',
-          border: isFocusedSide
-            ? `1.5px solid ${activeRole === 'near' ? '#22d3ee' : '#fbbf24'}`
-            : '1px solid #262f3d',
-          borderRadius: '12px',
-          padding: '10px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '8px',
-        }}
+        className={`anchor-ed-panel ${
+          isFocusedSide ? `is-focused-${activeRole}` : ''
+        }`}
       >
-        <div
-          className="anchor-ed-panel-header"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '8px',
-          }}
-        >
-          <span
-            className="anchor-ed-panel-title"
-            style={{
-              fontSize: '0.78rem',
-              fontWeight: 800,
-              letterSpacing: '0.06em',
-              textTransform: 'uppercase',
-              color: isFocusedSide ? '#f8fafc' : '#94a3b8',
-            }}
-          >
-            {title}
-          </span>
+        <div className="anchor-ed-panel-header">
+          <span className="anchor-ed-panel-title">{title}</span>
           <button
             type="button"
-            className="anchor-ed-focus-btn"
+            className={`chip-btn ${isFocusedSide ? 'chip-btn--tinted' : ''}`}
             onClick={() => setActiveSide(side)}
             aria-pressed={isFocusedSide}
-            style={{
-              minHeight: '28px',
-              padding: '0 10px',
-              borderRadius: '999px',
-              border: isFocusedSide
-                ? '1px solid #f8fafc'
-                : '1px solid #262f3d',
-              background: isFocusedSide ? '#13171e' : 'transparent',
-              color: isFocusedSide ? '#f8fafc' : '#94a3b8',
-              fontSize: '0.72rem',
-              fontWeight: 600,
-              cursor: 'pointer',
-            }}
           >
-            {isFocusedSide ? 'Nudging this image' : 'Select to nudge'}
+            {isFocusedSide ? 'Selected' : 'Select to nudge'}
           </button>
         </div>
 
-        <div
-          className="anchor-ed-well"
-          style={{
-            background: '#07090c',
-            borderRadius: '8px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            overflow: 'hidden',
-          }}
-        >
+        <div className="anchor-ed-well">
           <div
             ref={stageRefObj}
             className={`anchor-ed-stage anchor-ed-stage--${side}`}
@@ -613,6 +562,7 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
               margin: '0 auto',
               position: 'relative',
               overflow: 'hidden',
+              borderRadius: '10px',
               touchAction: 'none',
               userSelect: 'none',
               WebkitUserSelect: 'none',
@@ -663,10 +613,10 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
                       width={w}
                       height={h}
                       fill={item.fill}
-                      stroke="#0b0d10"
-                      strokeWidth={isSelected ? 6 : 4}
+                      stroke="rgba(0, 0, 0, 0.45)"
+                      strokeWidth={isSelected ? 5 : 3.5}
                       vectorEffect="non-scaling-stroke"
-                      rx={5}
+                      rx={8}
                     />
                     <rect
                       x={xmin}
@@ -675,10 +625,10 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
                       height={h}
                       fill="none"
                       stroke={item.color}
-                      strokeWidth={isSelected ? 3 : 2}
+                      strokeWidth={isSelected ? 2.5 : 1.75}
                       strokeDasharray={isSelected ? undefined : '6 4'}
                       vectorEffect="non-scaling-stroke"
-                      rx={5}
+                      rx={8}
                     />
                   </g>
                 );
@@ -696,72 +646,33 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
               return (
                 <div
                   key={`${side}-${item.role}-pill`}
-                  className={`anchor-ed-box-tag anchor-ed-box-tag--${item.role}`}
+                  className={`bbox-pill bbox-pill--${item.role} ${
+                    placeAbove ? 'bbox-pill--above' : 'bbox-pill--below'
+                  }`}
                   aria-hidden="true"
                   style={{
-                    position: 'absolute',
                     top: `${topPct}%`,
                     left: `${leftPct}%`,
-                    transform: placeAbove ? 'translateY(-106%)' : 'none',
-                    padding: '2px 6px',
-                    borderRadius: '5px',
-                    background: 'rgba(11, 13, 16, 0.88)',
-                    border: `1.5px solid ${item.color}`,
-                    color: item.color,
-                    fontSize: '0.66rem',
-                    fontWeight: 800,
-                    lineHeight: 1.2,
-                    maxWidth: '78%',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                    pointerEvents: 'none',
                   }}
                 >
-                  {item.tag}
+                  <span className="bbox-pill-dot" />
+                  <span className="bbox-pill-label">{item.tag}</span>
                 </div>
               );
             })}
           </div>
         </div>
 
-        <div
-          className="anchor-ed-coords"
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            justifyContent: 'space-between',
-            gap: '4px 10px',
-            fontSize: '0.7rem',
-            color: '#94a3b8',
-            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-          }}
-        >
-          <span style={{ color: '#22d3ee' }}>
+        <div className="anchor-ed-coords">
+          <span className="tech-text-near">
             Near [{nearBox.ymin}, {nearBox.xmin}, {nearBox.ymax}, {nearBox.xmax}]
           </span>
-          <span style={{ color: '#fbbf24' }}>
+          <span className="tech-text-far">
             Far [{farBox.ymin}, {farBox.xmin}, {farBox.ymax}, {farBox.xmax}]
           </span>
         </div>
       </div>
     );
-  };
-
-  const activeAccent = activeRole === 'near' ? '#22d3ee' : '#fbbf24';
-
-  const padBtnStyle: React.CSSProperties = {
-    minHeight: '38px',
-    minWidth: '42px',
-    padding: '0 10px',
-    borderRadius: '8px',
-    border: '1px solid #262f3d',
-    background: '#13171e',
-    color: '#f8fafc',
-    fontSize: '0.78rem',
-    fontWeight: 700,
-    cursor: 'pointer',
-    touchAction: 'manipulation',
   };
 
   return (
@@ -775,83 +686,16 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
           onCancel();
         }
       }}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 1000,
-        background: 'rgba(11, 13, 16, 0.86)',
-        backdropFilter: 'blur(6px)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '12px',
-        overflowY: 'auto',
-      }}
     >
-      <div
-        className="anchor-ed-modal"
-        style={{
-          width: '100%',
-          maxWidth: '980px',
-          maxHeight: '94vh',
-          overflowY: 'auto',
-          background: '#13171e',
-          border: '1px solid #262f3d',
-          borderRadius: '18px',
-          padding: '18px',
-          color: '#f8fafc',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '14px',
-          boxShadow: '0 20px 50px rgba(0, 0, 0, 0.7)',
-        }}
-      >
+      <div className="anchor-ed-modal">
         {/* Header */}
-        <div
-          className="anchor-ed-header"
-          style={{
-            display: 'flex',
-            alignItems: 'flex-start',
-            justifyContent: 'space-between',
-            gap: '12px',
-          }}
-        >
+        <div className="anchor-ed-header">
           <div>
-            <span
-              className="anchor-ed-kicker"
-              style={{
-                display: 'inline-block',
-                fontSize: '0.68rem',
-                fontWeight: 800,
-                letterSpacing: '0.08em',
-                color: '#22d3ee',
-                textTransform: 'uppercase',
-                marginBottom: '3px',
-              }}
-            >
-              MANUAL ANCHOR OVERRIDE
-            </span>
-            <h2
-              id={titleId}
-              className="anchor-ed-title"
-              style={{
-                margin: 0,
-                fontSize: '1.2rem',
-                fontWeight: 750,
-                letterSpacing: '-0.01em',
-              }}
-            >
+            <span className="anchor-ed-kicker">Manual Anchor Override</span>
+            <h2 id={titleId} className="anchor-ed-title">
               Confirm Near &amp; Far Static Landmarks
             </h2>
-            <p
-              className="anchor-ed-subtitle"
-              style={{
-                margin: '4px 0 0',
-                fontSize: '0.83rem',
-                color: '#94a3b8',
-                lineHeight: 1.4,
-              }}
-            >
+            <p className="anchor-ed-subtitle">
               Drag directly on either photo to draw the active anchor box, or use
               the fine nudge controls below. Choose rigid objects—never people or
               reflections.
@@ -860,47 +704,20 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
 
           <button
             type="button"
-            className="anchor-ed-close-btn"
+            className="chip-btn"
             onClick={onCancel}
             aria-label="Close manual anchor editor"
-            style={{
-              minHeight: '36px',
-              padding: '0 12px',
-              borderRadius: '999px',
-              border: '1px solid #262f3d',
-              background: '#0b0d10',
-              color: '#94a3b8',
-              fontSize: '0.8rem',
-              fontWeight: 700,
-              cursor: 'pointer',
-            }}
           >
             Cancel
           </button>
         </div>
 
         {/* Active Anchor Selector Tabs + Label Inputs */}
-        <div
-          className="anchor-ed-controls-top"
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '12px',
-            background: '#0b0d10',
-            border: '1px solid #262f3d',
-            borderRadius: '12px',
-            padding: '12px',
-          }}
-        >
+        <div className="anchor-ed-controls-top">
           <div
             className="anchor-ed-tabs"
             role="tablist"
             aria-label="Select which anchor to edit"
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr 1fr',
-              gap: '8px',
-            }}
           >
             <button
               type="button"
@@ -910,37 +727,8 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
                 activeRole === 'near' ? 'is-active' : ''
               }`}
               onClick={() => setActiveRole('near')}
-              style={{
-                minHeight: '42px',
-                padding: '0 12px',
-                borderRadius: '10px',
-                border:
-                  activeRole === 'near'
-                    ? '2px solid #22d3ee'
-                    : '1px solid #262f3d',
-                background:
-                  activeRole === 'near'
-                    ? 'rgba(34, 211, 238, 0.16)'
-                    : '#13171e',
-                color: activeRole === 'near' ? '#f8fafc' : '#94a3b8',
-                fontSize: '0.86rem',
-                fontWeight: 750,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '8px',
-              }}
             >
-              <span
-                aria-hidden="true"
-                style={{
-                  width: '10px',
-                  height: '10px',
-                  borderRadius: '3px',
-                  background: '#22d3ee',
-                }}
-              />
+              <span className="scale-dot scale-dot--near" aria-hidden="true" />
               Near Anchor
             </button>
 
@@ -952,60 +740,16 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
                 activeRole === 'far' ? 'is-active' : ''
               }`}
               onClick={() => setActiveRole('far')}
-              style={{
-                minHeight: '42px',
-                padding: '0 12px',
-                borderRadius: '10px',
-                border:
-                  activeRole === 'far'
-                    ? '2px solid #fbbf24'
-                    : '1px solid #262f3d',
-                background:
-                  activeRole === 'far'
-                    ? 'rgba(251, 191, 36, 0.16)'
-                    : '#13171e',
-                color: activeRole === 'far' ? '#f8fafc' : '#94a3b8',
-                fontSize: '0.86rem',
-                fontWeight: 750,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '8px',
-              }}
             >
-              <span
-                aria-hidden="true"
-                style={{
-                  width: '10px',
-                  height: '10px',
-                  borderRadius: '3px',
-                  background: '#fbbf24',
-                }}
-              />
+              <span className="scale-dot scale-dot--far" aria-hidden="true" />
               Far Anchor
             </button>
           </div>
 
-          <div
-            className="anchor-ed-labels-grid"
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-              gap: '10px',
-            }}
-          >
+          <div className="anchor-ed-labels-grid">
             <label
               htmlFor={nearLabelId}
-              className="anchor-ed-label-field"
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '4px',
-                fontSize: '0.76rem',
-                fontWeight: 700,
-                color: '#22d3ee',
-              }}
+              className="anchor-ed-label-field anchor-ed-label-field--near"
             >
               Near label
               <input
@@ -1016,29 +760,12 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
                 onFocus={() => setActiveRole('near')}
                 placeholder="e.g., Stone bench corner"
                 className="anchor-ed-input"
-                style={{
-                  minHeight: '38px',
-                  padding: '0 10px',
-                  borderRadius: '8px',
-                  border: '1px solid #262f3d',
-                  background: '#13171e',
-                  color: '#f8fafc',
-                  fontSize: '0.86rem',
-                }}
               />
             </label>
 
             <label
               htmlFor={farLabelId}
-              className="anchor-ed-label-field"
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '4px',
-                fontSize: '0.76rem',
-                fontWeight: 700,
-                color: '#fbbf24',
-              }}
+              className="anchor-ed-label-field anchor-ed-label-field--far"
             >
               Far label
               <input
@@ -1049,29 +776,13 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
                 onFocus={() => setActiveRole('far')}
                 placeholder="e.g., Clock tower window"
                 className="anchor-ed-input"
-                style={{
-                  minHeight: '38px',
-                  padding: '0 10px',
-                  borderRadius: '8px',
-                  border: '1px solid #262f3d',
-                  background: '#13171e',
-                  color: '#f8fafc',
-                  fontSize: '0.86rem',
-                }}
               />
             </label>
           </div>
         </div>
 
         {/* Interactive Dual Image Canvases */}
-        <div
-          className="anchor-ed-stages-grid"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))',
-            gap: '12px',
-          }}
-        >
+        <div className="anchor-ed-stages-grid">
           {renderInteractiveStage(
             'reference',
             'Reference Photo',
@@ -1087,50 +798,19 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
         </div>
 
         {/* Thumb-Friendly Fine Nudge & Resize Dock */}
-        <div
-          className="anchor-ed-nudge-dock"
-          style={{
-            background: '#0b0d10',
-            border: '1px solid #262f3d',
-            borderRadius: '12px',
-            padding: '12px',
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '12px',
-          }}
-        >
-          <div
-            className="anchor-ed-nudge-target"
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              gap: '8px',
-              fontSize: '0.8rem',
-              color: '#94a3b8',
-            }}
-          >
+        <div className="anchor-ed-nudge-dock">
+          <div className="anchor-ed-nudge-target">
             <span>Fine-tuning:</span>
-            <strong style={{ color: activeAccent }}>
+            <strong className={activeRole === 'near' ? 'tech-text-near' : 'tech-text-far'}>
               {activeRole === 'near' ? 'Near Anchor' : 'Far Anchor'}
             </strong>
             <span>on</span>
-            <div
-              className="anchor-ed-side-pills"
-              style={{ display: 'inline-flex', gap: '4px' }}
-            >
+            <div className="segmented-control">
               <button
                 type="button"
                 onClick={() => setActiveSide('reference')}
                 aria-pressed={activeSide === 'reference'}
-                style={{
-                  ...padBtnStyle,
-                  minHeight: '32px',
-                  borderColor:
-                    activeSide === 'reference' ? activeAccent : '#262f3d',
-                }}
+                className={`segmented-item ${activeSide === 'reference' ? 'is-selected' : ''}`}
               >
                 Reference
               </button>
@@ -1138,30 +818,17 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
                 type="button"
                 onClick={() => setActiveSide('trial')}
                 aria-pressed={activeSide === 'trial'}
-                style={{
-                  ...padBtnStyle,
-                  minHeight: '32px',
-                  borderColor:
-                    activeSide === 'trial' ? activeAccent : '#262f3d',
-                }}
+                className={`segmented-item ${activeSide === 'trial' ? 'is-selected' : ''}`}
               >
                 Trial
               </button>
             </div>
           </div>
 
-          <div
-            className="anchor-ed-nudge-buttons"
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              gap: '6px',
-            }}
-          >
+          <div className="anchor-ed-nudge-buttons">
             <button
               type="button"
-              style={padBtnStyle}
+              className="anchor-ed-pad-btn"
               onClick={() => applyFineNudge(-15, 0)}
               aria-label="Nudge box left"
             >
@@ -1169,7 +836,7 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
             </button>
             <button
               type="button"
-              style={padBtnStyle}
+              className="anchor-ed-pad-btn"
               onClick={() => applyFineNudge(15, 0)}
               aria-label="Nudge box right"
             >
@@ -1177,7 +844,7 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
             </button>
             <button
               type="button"
-              style={padBtnStyle}
+              className="anchor-ed-pad-btn"
               onClick={() => applyFineNudge(0, -15)}
               aria-label="Nudge box up"
             >
@@ -1185,7 +852,7 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
             </button>
             <button
               type="button"
-              style={padBtnStyle}
+              className="anchor-ed-pad-btn"
               onClick={() => applyFineNudge(0, 15)}
               aria-label="Nudge box down"
             >
@@ -1193,7 +860,7 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
             </button>
             <button
               type="button"
-              style={padBtnStyle}
+              className="anchor-ed-pad-btn"
               onClick={() => applyFineResize(24, 24)}
               aria-label="Expand box size"
             >
@@ -1201,7 +868,7 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
             </button>
             <button
               type="button"
-              style={padBtnStyle}
+              className="anchor-ed-pad-btn"
               onClick={() => applyFineResize(-24, -24)}
               aria-label="Shrink box size"
             >
@@ -1209,7 +876,7 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
             </button>
             <button
               type="button"
-              style={{ ...padBtnStyle, color: '#94a3b8' }}
+              className="anchor-ed-pad-btn"
               onClick={resetDefaults}
             >
               Reset Boxes
@@ -1219,19 +886,7 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
 
         {/* Validation Status */}
         {validationErrors.length > 0 && (
-          <div
-            className="anchor-ed-validation"
-            role="alert"
-            style={{
-              padding: '10px 12px',
-              borderRadius: '10px',
-              background: 'rgba(248, 113, 113, 0.12)',
-              border: '1px solid rgba(248, 113, 113, 0.45)',
-              color: '#fecaca',
-              fontSize: '0.82rem',
-              lineHeight: 1.45,
-            }}
-          >
+          <div className="anchor-ed-validation" role="alert">
             <strong style={{ display: 'block', marginBottom: '4px' }}>
               Please fix before confirming:
             </strong>
@@ -1244,57 +899,22 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
         )}
 
         {/* Footer Actions */}
-        <div
-          className="anchor-ed-footer"
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'flex-end',
-            gap: '10px',
-            paddingTop: '4px',
-          }}
-        >
+        <div className="anchor-ed-footer">
           <button
             type="button"
-            className="anchor-ed-cancel-btn"
+            className="secondary-btn"
             onClick={onCancel}
-            style={{
-              minHeight: '46px',
-              padding: '0 18px',
-              borderRadius: '10px',
-              border: '1px solid #262f3d',
-              background: '#0b0d10',
-              color: '#f8fafc',
-              fontSize: '0.9rem',
-              fontWeight: 650,
-              cursor: 'pointer',
-            }}
           >
             Cancel
           </button>
 
           <button
             type="button"
-            className="anchor-ed-confirm-btn"
+            className="compare-btn"
             disabled={!canConfirm}
             onClick={handleConfirm}
-            style={{
-              minHeight: '46px',
-              padding: '0 22px',
-              borderRadius: '10px',
-              border: 'none',
-              background: canConfirm
-                ? 'linear-gradient(180deg, #22d3ee 0%, #0284c7 100%)'
-                : '#262f3d',
-              color: canConfirm ? '#0b0d10' : '#94a3b8',
-              fontSize: '0.94rem',
-              fontWeight: 800,
-              cursor: canConfirm ? 'pointer' : 'not-allowed',
-              opacity: canConfirm ? 1 : 0.65,
-            }}
           >
-            Confirm Manual Anchors
+            Confirm Anchors
           </button>
         </div>
       </div>

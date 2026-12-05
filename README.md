@@ -1,66 +1,98 @@
 # Parallax
 
-**Photo handoff for friends, partners, and travelers.** Line up your shot, lock the framing, hand over your phone, and let Parallax guide the other person back to your viewpoint so you can be in the photo. Product sellers can reuse the same workflow to recreate a consistent product shot from a reference.
+**Match the spot, not just the zoom.**  
+A real-time perspective & rephotography coach built with **Gemini 4 Vision**, **Gemini 3.8 TTS Audio**, and **Google Cloud Run** for **JustBuildLah with Gemini 4 (Technical Developers Track, Singapore 2026)**.
 
-## How It Works
+* **Live App (Google Cloud Run):** https://parallax-153264101156.asia-southeast1.run.app
+* **License:** [MIT](./LICENSE)
 
-1. **Frame & Lock Reference:** Set up the shot and lock the reference framing (or upload an existing reference).
-2. **Hand Off & Capture Trial:** Hand your phone to someone else to take a trial shot.
-3. **Static Two-Depth Grounding (Gemini 4 Hydrogen):** Both upright-normalized stills are sent in a single structured request to `gemini-4-hydrogen`, which locates one rigid **foreground (near)** landmark and one rigid **background (far)** landmark across both photos while ignoring people, pose changes, reflections, and clipped edges.
-4. **Deterministic Geometry & Calibration:**
-   - **Qualitative Handoff Mode:** Compares apparent scale ratios $S_{\text{near}}$ and $S_{\text{far}}$ on an aspect-consistent isotropic basis (plus position/overlay agreement) to issue clear cues (e.g. *Move closer, then recheck zoom*, *Zoom out a little*, *Hold there*).
-   - **Optional Calibrated Mode:** Uses user-measured reference depths $Z_{\text{near}}, Z_{\text{far}}$ with a pinhole axial solver ($d = \frac{S_{\text{near}} - S_{\text{far}}}{S_{\text{near}}/Z_{\text{near}} - S_{\text{far}}/Z_{\text{far}}}$, $q = S_i(1 - d/Z_i)$), perturbation sensitivity checks, and multi-landmark held-out consistency checks, falling back to qualitative guidance when unstable.
-5. **Opt-In Gemini Voice Cues (`gemini-3.8-flash-lite-tts`):** Maps deterministic cue IDs to exact approved short phrases on the server, synthesizes single-speaker WAV audio via Gemini TTS, and caches fixed phrases for instant replay without sending photos or arbitrary text to the speech model.
+---
 
-## Privacy & Runtime Bounds
+## The Problem
 
-- **Zero server-side photo storage:** Uploads use `multer.memoryStorage()` only; images are normalized in memory with `sharp` (auto-oriented once and EXIF/GPS stripped) and never written to disk or request logs.
-- **Bounded APIs:** 10 MB per-file upload limit, strict MIME validation, request timeouts, rate-limited TTS endpoints, and `Cache-Control: no-store` on `/api/*`.
-- **Server-side auth only:** Uses Cloud Run Service Identity (Vertex AI IAM) or server-side secrets; no credentials are exposed to the browser.
+When photographers or travelers try to recreate a reference photo at a real-world landmark, zooming in from the wrong standing spot never reproduces the shot: zooming scales foreground and background together, whereas **moving your feet** changes the relative scale between near and far objects (parallax).
 
-## Architecture & Key Endpoints
+Grounded in projective geometry and computational rephotography, Parallax separates **camera distance** from **focal length (zoom)** using two rigid landmarks at different depths:
 
-- `GET /api/health` — Service status, configured vision/TTS models, and capabilities.
-- `GET /api/sample` & `GET /api/sample/:slot` — Real venue sample pair (from `public/sample/{reference,trial}.jpg` when present, with built-in parallax fallback).
-- `POST /api/compare` — Multipart upload (`reference`, `trial`) → EXIF normalization → single two-image Gemini request → box validation → deterministic `guidance` (`QualitativeGeometryResult`).
-- `POST /api/voice/cue` — Accepts `{ cueId }` from the approved cue allowlist → returns cached `audio/wav` from `gemini-3.8-flash-lite-tts`.
-- `POST /api/smoke/tts` — Bounded fixed-phrase TTS health check.
+$$\ln\!\left(\frac{S_{\text{near}}}{S_{\text{far}}}\right) = \ln\!\left(\frac{Z_f + \Delta Z}{Z_f}\right) - \ln\!\left(\frac{Z_n + \Delta Z}{Z_n}\right)$$
 
-## Local Development & Tests
+Because the focal-length ratio $f'/f$ cancels out completely in $S_{\text{near}} / S_{\text{far}}$, Parallax can tell you deterministically whether to **step closer**, **step back**, **zoom in/out**, or **reframe** — and speak the cue hands-free while you keep your eyes on the viewfinder.
+
+---
+
+## How Gemini & Google Cloud Power Parallax
+
+| Component | Service / Model | Role |
+| :--- | :--- | :--- |
+| **Multimodal Landmark Matching** | **Gemini 4** (`gemini-4-hydrogen`) | Compares the reference photo and your trial/live camera frame in a single multimodal call to locate rigid **Near** and **Far** static anchors while explicitly ignoring moving people or transient objects. |
+| **Hands-Free Voice Coaching** | **Gemini 3.8 Flash-Lite TTS** (`gemini-3.8-flash-lite-tts`, fallback `gemini-3.8-flash-tts`) | Synthesizes crisp, low-latency spoken cues (e.g., *"Step closer, then zoom out a little."*). All 15 deterministic cues are cached in memory (`VoiceCueService`) so replays incur zero extra TTS calls. |
+| **Deterministic Geometry** | TypeScript (`src/shared/geometry.ts`, `src/shared/calibration.ts`) | Computes isotropic scale ratios, parallax divergence, aspect/clipping guards, and reframing vectors — Gemini handles perception & speech, while deterministic math guarantees reliable physical guidance. |
+| **Hosting & Auth** | **Google Cloud Run** (`asia-southeast1`) + Vertex AI Service Identity | Stateless HTTPS container (`PORT=8080`, non-root Node 22 multi-stage Docker build) with zero committed API keys. |
+
+---
+
+## Technical Merit & Verification
+
+* **EXIF Orientation Normalization (`sharp`):** Automatically normalizes rotated mobile uploads (e.g., EXIF `Orientation=6`) into upright pixels before anchor matching so bounding boxes align cleanly across iOS, Android, and desktop cameras.
+* **Rigid Static-Anchor Guards:** Rejects moving people, clipped edges, aspect-ratio mismatches, and weak depth separation before issuing coaching cues.
+* **Deterministic Test Suite:** 40 unit and route tests (`Vitest` + `Supertest`) covering projective geometry, calibration, box normalization, image EXIF handling, voice cue caching, and Express routes.
+* **Live Cloud Run Smoke Test:** `scripts/smoke-cloudrun.ts` verifies `/api/health`, an EXIF-rotated two-depth plaza comparison on `/api/compare`, and RIFF/WAVE synthesis on `/api/smoke/tts` against the live HTTPS deployment.
+
+---
+
+## API Endpoints
+
+| Method | Path | Purpose |
+| :--- | :--- | :--- |
+| `GET` | `/api/health` | Service health, active backend (`enterprise` / `developer`), and configured Gemini models |
+| `GET` | `/api/sample` & `/api/sample/:slot` | Built-in two-depth reference/trial sample pair for instant testing |
+| `POST` | `/api/compare` | Accepts `reference` + `trial` images, normalizes EXIF, runs Gemini 4 anchor matching, and returns geometry + guidance cue |
+| `POST` | `/api/voice/cue` | Returns cached RIFF/WAVE Gemini 3.8 TTS audio for an approved deterministic `cueId` |
+| `POST` | `/api/smoke/tts` | End-to-end TTS synthesis verification endpoint |
+
+---
+
+## Quick Start (Local Development)
 
 ```bash
 npm install
-npm run typecheck
-npm test
-npm run build
-```
+cp .env.example .env
+# Configure Vertex AI ADC (enterprise mode) or GEMINI_API_KEY (developer mode)
 
-Run locally (requires ADC / Vertex AI permissions or `GEMINI_API_KEY`):
-
-```bash
+# Run backend & frontend
 npm run dev:server
-# in a second terminal:
 npm run dev:client
 ```
 
-## Cloud Run Deployment
+### Typecheck, Unit Tests & Live Smoke Test
+
+```bash
+npm run typecheck
+npm test
+npm run smoke:cloudrun -- https://parallax-153264101156.asia-southeast1.run.app
+```
+
+---
+
+## Deploy to Google Cloud Run
 
 ```bash
 gcloud run deploy parallax \
   --source . \
-  --project=<PROJECT_ID> \
-  --region=asia-southeast1 \
-  --service-account=<RUN_SERVICE_ACCOUNT> \
-  --allow-unauthenticated \
-  --set-env-vars=GEMINI_BACKEND=enterprise,GOOGLE_CLOUD_PROJECT=<PROJECT_ID>,GOOGLE_CLOUD_LOCATION=global,GEMINI_VISION_MODEL=gemini-4-hydrogen,GEMINI_TTS_MODEL=gemini-3.8-flash-lite-tts,GEMINI_TTS_FALLBACK_MODEL=gemini-3.8-flash-tts
+  --project <YOUR_GCP_PROJECT> \
+  --region asia-southeast1 \
+  --allow-unauthenticated
 ```
 
-Run the end-to-end Cloud Run smoke suite:
+*No secrets are stored in this repository. Use Cloud Run Service Identity (Vertex AI `enterprise` mode) or inject `GEMINI_API_KEY` via Google Cloud Secret Manager.*
 
-```bash
-npm run smoke:cloudrun -- https://<YOUR_CLOUD_RUN_URL>
-```
+---
 
-## License
+## Repository Layout
 
-MIT — see [LICENSE](./LICENSE).
+* `src/client/` — React 19 + Vite web app, viewfinder canvas, live camera capture, and voice player
+* `src/server/` — Express 5 API, `sharp` EXIF normalizer, Gemini 4 & Gemini 3.8 TTS client, and in-memory voice cue cache
+* `src/shared/` — Projective geometry solver, calibration math, bounding-box utilities, and deterministic cue phrases
+* `tests/` — Vitest unit and HTTP route test suite
+* `scripts/smoke-cloudrun.ts` — End-to-end live Cloud Run verification script
+* `video/` — Coded 1080p30 submission explainer generator (`sharp` + `ffmpeg`, zero API credits)

@@ -113,10 +113,17 @@ export const CalibratedPanel: React.FC<CalibratedPanelProps> = ({
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
       >
-        <span>
-          <strong>Calibrated Mode (Optional)</strong> · Measured distance &amp; effective framing ratio
+        <span className="disclosure-title-group">
+          <span className="disclosure-title">Calibrated Pinhole Mode</span>
+          <span className="disclosure-subtitle">
+            Optional taped distances for exact move &amp; zoom recovery
+          </span>
         </span>
-        <span>{open ? 'Hide' : 'Open'}</span>
+        <span className={`disclosure-chevron ${open ? 'is-open' : ''}`} aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </span>
       </button>
 
       {open && (
