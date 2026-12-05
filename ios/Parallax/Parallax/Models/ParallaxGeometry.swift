@@ -50,7 +50,8 @@ enum ParallaxGeometry {
     static func analyze(
         near: LandmarkCorrespondence,
         far: LandmarkCorrespondence,
-        calibration: CalibrationConfig = CalibrationConfig()
+        calibration: CalibrationConfig = CalibrationConfig(),
+        language: GuidanceLanguage = .americanEnglish
     ) -> GeometryAnalysis? {
         guard let sNear = scaleRatio(for: near),
               let sFar = scaleRatio(for: far) else {
@@ -88,7 +89,8 @@ enum ParallaxGeometry {
             depthRatio: depthRatio,
             avgShiftX: avgShiftX,
             avgShiftY: avgShiftY,
-            calibrated: calibratedEstimate
+            calibrated: calibratedEstimate,
+            language: language
         )
 
         return GeometryAnalysis(
@@ -187,7 +189,8 @@ enum ParallaxGeometry {
         depthRatio: Double,
         avgShiftX: Double,
         avgShiftY: Double,
-        calibrated: CalibratedEstimate?
+        calibrated: CalibratedEstimate?,
+        language: GuidanceLanguage
     ) -> GuidanceCue {
         // 1. Calibrated metric cue if valid & significant
         if let cal = calibrated {
@@ -198,27 +201,76 @@ enum ParallaxGeometry {
 
             if needsMove {
                 let distStr = String(format: "%.2f m", abs(d))
+                let zoomStr = String(format: "%.2f×", zoomRestore)
                 if d < 0 {
-                    let detail = needsZoom
-                        ? String(format: "Then adjust effective zoom to %.2f×", zoomRestore)
-                        : "Walk straight toward the scene, then recheck."
+                    let (headline, detail, spoken): (String, String, String)
+                    switch language {
+                    case .americanEnglish:
+                        headline = "Move \(distStr) closer"
+                        detail = needsZoom
+                            ? "Then adjust effective zoom to \(zoomStr)"
+                            : "Walk straight toward the scene, then recheck."
+                        spoken = needsZoom ? "Move closer, then zoom out a little." : "Move closer."
+                    case .chinese:
+                        headline = "往前走 \(distStr)"
+                        detail = needsZoom
+                            ? "然后将变焦调至 \(zoomStr)"
+                            : "朝拍摄对象走近一点，再重新检查。"
+                        spoken = needsZoom ? "往前走一小步，再稍微缩小变焦。" : "往前走一小步。"
+                    case .french:
+                        headline = "Avancez de \(distStr)"
+                        detail = needsZoom
+                            ? "Puis réglez le zoom sur \(zoomStr)"
+                            : "Avancez vers le sujet, puis revérifiez."
+                        spoken = needsZoom ? "Avancez un peu, puis dézoomez légèrement." : "Avancez un peu."
+                    case .singlish:
+                        headline = "Walk closer \(distStr) lah"
+                        detail = needsZoom
+                            ? "Then adjust zoom to \(zoomStr) lah"
+                            : "Walk straight forward a bit, then check again."
+                        spoken = needsZoom ? "Step closer a bit, then zoom out slightly lah." : "Step forward a bit lah."
+                    }
                     return GuidanceCue(
                         direction: .moveCloser,
-                        headline: "Move \(distStr) closer",
+                        headline: headline,
                         detail: detail,
-                        spokenPhrase: needsZoom ? "Move closer, then zoom out a little." : "Move closer.",
+                        spokenPhrase: spoken,
                         isAligned: false,
                         source: .calibrated
                     )
                 } else {
-                    let detail = needsZoom
-                        ? String(format: "Then adjust effective zoom to %.2f×", zoomRestore)
-                        : "Step straight back from the scene, then recheck."
+                    let (headline, detail, spoken): (String, String, String)
+                    switch language {
+                    case .americanEnglish:
+                        headline = "Step \(distStr) back"
+                        detail = needsZoom
+                            ? "Then adjust effective zoom to \(zoomStr)"
+                            : "Step straight back from the scene, then recheck."
+                        spoken = needsZoom ? "Step back, then zoom in a little." : "Step back."
+                    case .chinese:
+                        headline = "往后退 \(distStr)"
+                        detail = needsZoom
+                            ? "然后将变焦调至 \(zoomStr)"
+                            : "向后退一步，再重新检查。"
+                        spoken = needsZoom ? "往后退一小步，再稍微放大变焦。" : "往后退一小步。"
+                    case .french:
+                        headline = "Reculez de \(distStr)"
+                        detail = needsZoom
+                            ? "Puis réglez le zoom sur \(zoomStr)"
+                            : "Reculez droit derrière vous, puis revérifiez."
+                        spoken = needsZoom ? "Reculez un peu, puis zoomez légèrement." : "Reculez un peu."
+                    case .singlish:
+                        headline = "Step back \(distStr) lah"
+                        detail = needsZoom
+                            ? "Then adjust zoom to \(zoomStr) lah"
+                            : "Step straight back a bit, then check again."
+                        spoken = needsZoom ? "Step back a bit, then zoom in slightly lah." : "Step back a bit lah."
+                    }
                     return GuidanceCue(
                         direction: .stepBack,
-                        headline: "Step \(distStr) back",
+                        headline: headline,
                         detail: detail,
-                        spokenPhrase: needsZoom ? "Step back, then zoom in a little." : "Step back.",
+                        spokenPhrase: spoken,
                         isAligned: false,
                         source: .calibrated
                     )
@@ -226,11 +278,30 @@ enum ParallaxGeometry {
             } else if needsZoom {
                 let zoomStr = String(format: "%.2f×", zoomRestore)
                 let zoomOut = zoomRestore < 1.0
+                let (headline, detail, spoken): (String, String, String)
+                switch language {
+                case .americanEnglish:
+                    headline = zoomOut ? "Zoom out to \(zoomStr)" : "Zoom in to \(zoomStr)"
+                    detail = "Camera distance is already close to your reference."
+                    spoken = zoomOut ? "Zoom out a little." : "Zoom in a little."
+                case .chinese:
+                    headline = zoomOut ? "缩小变焦至 \(zoomStr)" : "放大变焦至 \(zoomStr)"
+                    detail = "当前距离已接近参考位置。"
+                    spoken = zoomOut ? "稍微缩小一点。" : "稍微放大一点。"
+                case .french:
+                    headline = zoomOut ? "Dézoomez à \(zoomStr)" : "Zoomez à \(zoomStr)"
+                    detail = "La distance est déjà proche de votre référence."
+                    spoken = zoomOut ? "Dézoomez un peu." : "Zoomez un peu."
+                case .singlish:
+                    headline = zoomOut ? "Zoom out to \(zoomStr) lah" : "Zoom in to \(zoomStr) lah"
+                    detail = "Your distance already ngam with reference."
+                    spoken = zoomOut ? "Zoom out a bit lah." : "Zoom in a bit lah."
+                }
                 return GuidanceCue(
                     direction: zoomOut ? .zoomOut : .zoomIn,
-                    headline: zoomOut ? "Zoom out to \(zoomStr)" : "Zoom in to \(zoomStr)",
-                    detail: "Camera distance is already close to your reference.",
-                    spokenPhrase: zoomOut ? "Zoom out a little." : "Zoom in a little.",
+                    headline: headline,
+                    detail: detail,
+                    spokenPhrase: spoken,
                     isAligned: false,
                     source: .calibrated
                 )
@@ -241,15 +312,46 @@ enum ParallaxGeometry {
         if depthRatio < (1.0 - depthRatioThreshold) {
             // Near shrank relative to far -> camera is farther away than reference
             let zoomedToCompensate = abs(sNear - 1.0) < 0.14
+            let (headline, detail, spoken): (String, String, String)
+            switch language {
+            case .americanEnglish:
+                headline = "Move closer"
+                detail = zoomedToCompensate
+                    ? "You stepped back and zoomed in — walk closer, then zoom out."
+                    : "Background grew relative to foreground. Walk closer to match perspective."
+                spoken = zoomedToCompensate
+                    ? "Take a step closer, then zoom out a little."
+                    : "Take one step closer."
+            case .chinese:
+                headline = "往前走近一点"
+                detail = zoomedToCompensate
+                    ? "你退后并放大了画面 — 请走近一点，再稍微缩小变焦。"
+                    : "背景相对前景变大了。请走近一点以匹配透视。"
+                spoken = zoomedToCompensate
+                    ? "往前走一小步，再稍微缩小变焦。"
+                    : "往前走一小步。"
+            case .french:
+                headline = "Approchez-vous"
+                detail = zoomedToCompensate
+                    ? "Vous avez reculé en zoomant — avancez, puis dézoomez."
+                    : "L'arrière-plan a grossi par rapport au premier plan. Avancez pour retrouver la perspective."
+                spoken = zoomedToCompensate
+                    ? "Avancez un peu, puis dézoomez légèrement."
+                    : "Faites un petit pas en avant."
+            case .singlish:
+                headline = "Move closer a bit lah"
+                detail = zoomedToCompensate
+                    ? "You stand too far and zoom in — walk closer, then zoom out."
+                    : "Background looks bigger than foreground. Walk closer to match angle."
+                spoken = zoomedToCompensate
+                    ? "Step closer a bit, then zoom out slightly lah."
+                    : "Step forward a bit lah."
+            }
             return GuidanceCue(
                 direction: .moveCloser,
-                headline: "Move closer",
-                detail: zoomedToCompensate
-                    ? "You stepped back and zoomed in — walk closer, then zoom out."
-                    : "Background grew relative to foreground. Walk closer to match perspective.",
-                spokenPhrase: zoomedToCompensate
-                    ? "Take a step closer, then zoom out a little."
-                    : "Take one step closer.",
+                headline: headline,
+                detail: detail,
+                spokenPhrase: spoken,
                 isAligned: false,
                 source: .gemini
             )
@@ -258,15 +360,46 @@ enum ParallaxGeometry {
         if depthRatio > (1.0 + depthRatioThreshold) {
             // Near grew relative to far -> camera is too close
             let zoomedOutToCompensate = abs(sNear - 1.0) < 0.14
+            let (headline, detail, spoken): (String, String, String)
+            switch language {
+            case .americanEnglish:
+                headline = "Step back"
+                detail = zoomedOutToCompensate
+                    ? "You stepped closer and zoomed out — step back, then zoom in."
+                    : "Foreground grew relative to background. Step back to match perspective."
+                spoken = zoomedOutToCompensate
+                    ? "Take a step back, then zoom in a little."
+                    : "Take one step back."
+            case .chinese:
+                headline = "往后退一点"
+                detail = zoomedOutToCompensate
+                    ? "你走近并缩小了画面 — 请后退一点，再稍微放大变焦。"
+                    : "前景相对背景变大了。请后退一点以匹配透视。"
+                spoken = zoomedOutToCompensate
+                    ? "往后退一小步，再稍微放大变焦。"
+                    : "往后退一小步。"
+            case .french:
+                headline = "Reculez un peu"
+                detail = zoomedOutToCompensate
+                    ? "Vous avez avancé en dézoomant — reculez, puis zoomez."
+                    : "Le premier plan a grossi par rapport au fond. Reculez pour retrouver la perspective."
+                spoken = zoomedOutToCompensate
+                    ? "Reculez un peu, puis zoomez légèrement."
+                    : "Faites un petit pas en arrière."
+            case .singlish:
+                headline = "Step back a bit lah"
+                detail = zoomedOutToCompensate
+                    ? "You too close and zoom out — step back, then zoom in."
+                    : "Foreground looks too big already. Step back to match angle."
+                spoken = zoomedOutToCompensate
+                    ? "Step back a bit, then zoom in slightly lah."
+                    : "Step back a bit lah."
+            }
             return GuidanceCue(
                 direction: .stepBack,
-                headline: "Step back",
-                detail: zoomedOutToCompensate
-                    ? "You stepped closer and zoomed out — step back, then zoom in."
-                    : "Foreground grew relative to background. Step back to match perspective.",
-                spokenPhrase: zoomedOutToCompensate
-                    ? "Take a step back, then zoom in a little."
-                    : "Take one step back.",
+                headline: headline,
+                detail: detail,
+                spokenPhrase: spoken,
                 isAligned: false,
                 source: .gemini
             )
@@ -275,21 +408,59 @@ enum ParallaxGeometry {
         // 3. Similar scale change on both anchors -> pure zoom / crop difference
         let avgScale = (sNear + sFar) * 0.5
         if avgScale > (1.0 + zoomScaleThreshold) {
+            let (headline, detail, spoken): (String, String, String)
+            switch language {
+            case .americanEnglish:
+                headline = "Zoom out a little"
+                detail = "Distance looks good, but the current shot is zoomed in tighter."
+                spoken = "Zoom out a little."
+            case .chinese:
+                headline = "稍微缩小一点"
+                detail = "距离合适，但当前画面放大了。"
+                spoken = "稍微缩小一点。"
+            case .french:
+                headline = "Dézoomez un peu"
+                detail = "La distance est bonne, mais le cadrage est trop serré."
+                spoken = "Dézoomez un peu."
+            case .singlish:
+                headline = "Zoom out a bit lah"
+                detail = "Distance okay already, just zoomed in too close."
+                spoken = "Zoom out a bit lah."
+            }
             return GuidanceCue(
                 direction: .zoomOut,
-                headline: "Zoom out a little",
-                detail: "Distance looks good, but the current shot is zoomed in tighter.",
-                spokenPhrase: "Zoom out a little.",
+                headline: headline,
+                detail: detail,
+                spokenPhrase: spoken,
                 isAligned: false,
                 source: .gemini
             )
         }
         if avgScale < (1.0 - zoomScaleThreshold) {
+            let (headline, detail, spoken): (String, String, String)
+            switch language {
+            case .americanEnglish:
+                headline = "Zoom in a little"
+                detail = "Distance looks good, but the current shot is wider than reference."
+                spoken = "Zoom in a little."
+            case .chinese:
+                headline = "稍微放大一点"
+                detail = "距离合适，但当前画面比参考更广。"
+                spoken = "稍微放大一点。"
+            case .french:
+                headline = "Zoomez un peu"
+                detail = "La distance est bonne, mais le cadrage est plus large que la référence."
+                spoken = "Zoomez un peu."
+            case .singlish:
+                headline = "Zoom in a bit lah"
+                detail = "Distance okay already, just a bit too wide."
+                spoken = "Zoom in a bit lah."
+            }
             return GuidanceCue(
                 direction: .zoomIn,
-                headline: "Zoom in a little",
-                detail: "Distance looks good, but the current shot is wider than reference.",
-                spokenPhrase: "Zoom in a little.",
+                headline: headline,
+                detail: detail,
+                spokenPhrase: spoken,
                 isAligned: false,
                 source: .gemini
             )
@@ -300,32 +471,90 @@ enum ParallaxGeometry {
             if abs(avgShiftX) >= abs(avgShiftY) {
                 // If scene landmarks appear shifted to the RIGHT in trial, camera pointed/moved LEFT -> pan/step right
                 let moveRight = avgShiftX < 0
+                let (headline, detail, spoken): (String, String, String)
+                switch language {
+                case .americanEnglish:
+                    headline = moveRight ? "Pan slightly right" : "Pan slightly left"
+                    detail = "Distance matches — center the frame on the ghost overlay."
+                    spoken = moveRight ? "Pan slightly right." : "Pan slightly left."
+                case .chinese:
+                    headline = moveRight ? "镜头稍微往右移" : "镜头稍微往左移"
+                    detail = "距离已对齐 — 请对准半透明参考框居中。"
+                    spoken = moveRight ? "镜头稍微往右移。" : "镜头稍微往左移。"
+                case .french:
+                    headline = moveRight ? "Visez légèrement à droite" : "Visez légèrement à gauche"
+                    detail = "Distance bonne — alignez le cadre sur le calque."
+                    spoken = moveRight ? "Visez légèrement à droite." : "Visez légèrement à gauche."
+                case .singlish:
+                    headline = moveRight ? "Aim a bit right lah" : "Aim a bit left lah"
+                    detail = "Distance ngam — line up with the ghost outline."
+                    spoken = moveRight ? "Aim a bit more right lah." : "Aim a bit more left lah."
+                }
                 return GuidanceCue(
                     direction: moveRight ? .panRight : .panLeft,
-                    headline: moveRight ? "Pan slightly right" : "Pan slightly left",
-                    detail: "Distance matches — center the frame on the ghost overlay.",
-                    spokenPhrase: moveRight ? "Pan slightly right." : "Pan slightly left.",
+                    headline: headline,
+                    detail: detail,
+                    spokenPhrase: spoken,
                     isAligned: false,
                     source: .gemini
                 )
             } else {
                 let tiltUp = avgShiftY > 0
+                let (headline, detail, spoken): (String, String, String)
+                switch language {
+                case .americanEnglish:
+                    headline = tiltUp ? "Tilt slightly up" : "Tilt slightly down"
+                    detail = "Distance matches — align the vertical framing with the overlay."
+                    spoken = tiltUp ? "Tilt slightly up." : "Tilt slightly down."
+                case .chinese:
+                    headline = tiltUp ? "镜头稍微往上抬" : "镜头稍微往下压"
+                    detail = "距离已对齐 — 请调整上下角度对准参考框。"
+                    spoken = tiltUp ? "镜头稍微往上抬。" : "镜头稍微往下压。"
+                case .french:
+                    headline = tiltUp ? "Inclinez légèrement vers le haut" : "Inclinez légèrement vers le bas"
+                    detail = "Distance bonne — ajustez la hauteur sur le calque."
+                    spoken = tiltUp ? "Inclinez légèrement vers le haut." : "Inclinez légèrement vers le bas."
+                case .singlish:
+                    headline = tiltUp ? "Tilt up a bit lah" : "Tilt down a bit lah"
+                    detail = "Distance ngam — match the height with the ghost outline."
+                    spoken = tiltUp ? "Tilt up a bit lah." : "Tilt down a bit lah."
+                }
                 return GuidanceCue(
                     direction: tiltUp ? .tiltUp : .tiltDown,
-                    headline: tiltUp ? "Tilt slightly up" : "Tilt slightly down",
-                    detail: "Distance matches — align the vertical framing with the overlay.",
-                    spokenPhrase: tiltUp ? "Tilt slightly up." : "Tilt slightly down.",
+                    headline: headline,
+                    detail: detail,
+                    spokenPhrase: spoken,
                     isAligned: false,
                     source: .gemini
                 )
             }
         }
 
+        let (headline, detail, spoken): (String, String, String)
+        switch language {
+        case .americanEnglish:
+            headline = "Hold there — framing matches!"
+            detail = "Near and far depth anchors align with your reference viewpoint."
+            spoken = "Hold there. Take the photo."
+        case .chinese:
+            headline = "保持不动 — 构图已对齐！"
+            detail = "前景与背景参照物已与参考机位吻合。"
+            spoken = "保持不动，可以拍了。"
+        case .french:
+            headline = "Ne bougez plus — cadrage parfait !"
+            detail = "Les repères proche et lointain correspondent à la référence."
+            spoken = "Ne bougez plus. Prenez la photo."
+        case .singlish:
+            headline = "Steady lah — chio already!"
+            detail = "Foreground and background match your reference spot."
+            spoken = "Steady lah, hold there! Can snap already."
+        }
+
         return GuidanceCue(
             direction: .holdThere,
-            headline: "Hold there — framing matches!",
-            detail: "Near and far depth anchors align with your reference viewpoint.",
-            spokenPhrase: "Hold there. Take the photo.",
+            headline: headline,
+            detail: detail,
+            spokenPhrase: spoken,
             isAligned: true,
             source: .gemini
         )
@@ -352,7 +581,8 @@ enum ParallaxGeometry {
     static func arPoseDelta(
         referenceWorldPosition: SIMD3<Float>,
         referencePortraitViewMatrix: simd_float4x4,
-        currentPortraitViewMatrix: simd_float4x4
+        currentPortraitViewMatrix: simd_float4x4,
+        language: GuidanceLanguage = .americanEnglish
     ) -> ARPoseDelta {
         let refInCurrent = currentPortraitViewMatrix * SIMD4<Float>(referenceWorldPosition, 1.0)
         let right = refInCurrent.x
@@ -386,43 +616,119 @@ enum ParallaxGeometry {
             let absU = abs(up)
 
             if absF >= absR && absF >= absU {
-                let cm = String(format: "%.2f m", absF)
+                let meters = String(format: "%.2f m", absF)
                 if forward > 0 {
+                    let (headline, detail, spoken): (String, String, String)
+                    switch language {
+                    case .americanEnglish:
+                        headline = "Move \(meters) closer"
+                        detail = "Walk forward toward the subject"
+                        spoken = "Take a step closer."
+                    case .chinese:
+                        headline = "往前走 \(meters)"
+                        detail = "朝拍摄对象走近一点"
+                        spoken = "往前走一小步。"
+                    case .french:
+                        headline = "Avancez de \(meters)"
+                        detail = "Marchez vers le sujet"
+                        spoken = "Faites un petit pas en avant."
+                    case .singlish:
+                        headline = "Walk closer \(meters) lah"
+                        detail = "Move forward toward the subject"
+                        spoken = "Step forward a bit lah."
+                    }
                     cue = GuidanceCue(
                         direction: .moveCloser,
-                        headline: "Move \(cm) closer",
-                        detail: "Walk forward toward the subject",
-                        spokenPhrase: "Take a step closer.",
+                        headline: headline,
+                        detail: detail,
+                        spokenPhrase: spoken,
                         isAligned: false,
                         source: .arkit
                     )
                 } else {
+                    let (headline, detail, spoken): (String, String, String)
+                    switch language {
+                    case .americanEnglish:
+                        headline = "Step \(meters) back"
+                        detail = "Move backward from the subject"
+                        spoken = "Take a step back."
+                    case .chinese:
+                        headline = "往后退 \(meters)"
+                        detail = "远离拍摄对象一点"
+                        spoken = "往后退一小步。"
+                    case .french:
+                        headline = "Reculez de \(meters)"
+                        detail = "Éloignez-vous du sujet"
+                        spoken = "Faites un petit pas en arrière."
+                    case .singlish:
+                        headline = "Step back \(meters) lah"
+                        detail = "Move backward from the subject"
+                        spoken = "Step back a bit lah."
+                    }
                     cue = GuidanceCue(
                         direction: .stepBack,
-                        headline: "Step \(cm) back",
-                        detail: "Move backward from the subject",
-                        spokenPhrase: "Take a step back.",
+                        headline: headline,
+                        detail: detail,
+                        spokenPhrase: spoken,
                         isAligned: false,
                         source: .arkit
                     )
                 }
             } else if absR >= absU {
-                let cm = String(format: "%.2f m", absR)
+                let meters = String(format: "%.2f m", absR)
                 if right > 0 {
+                    let (headline, detail, spoken): (String, String, String)
+                    switch language {
+                    case .americanEnglish:
+                        headline = "Step \(meters) right"
+                        detail = "Shift to your right"
+                        spoken = "Step a little right."
+                    case .chinese:
+                        headline = "向右移 \(meters)"
+                        detail = "往右边移动一点"
+                        spoken = "往右移一小步。"
+                    case .french:
+                        headline = "Décalez de \(meters) à droite"
+                        detail = "Déplacez-vous vers la droite"
+                        spoken = "Décalez-vous légèrement à droite."
+                    case .singlish:
+                        headline = "Shift right \(meters) lah"
+                        detail = "Move to your right a bit"
+                        spoken = "Shift right a bit lah."
+                    }
                     cue = GuidanceCue(
                         direction: .stepRight,
-                        headline: "Step \(cm) right",
-                        detail: "Shift to your right",
-                        spokenPhrase: "Step a little right.",
+                        headline: headline,
+                        detail: detail,
+                        spokenPhrase: spoken,
                         isAligned: false,
                         source: .arkit
                     )
                 } else {
+                    let (headline, detail, spoken): (String, String, String)
+                    switch language {
+                    case .americanEnglish:
+                        headline = "Step \(meters) left"
+                        detail = "Shift to your left"
+                        spoken = "Step a little left."
+                    case .chinese:
+                        headline = "向左移 \(meters)"
+                        detail = "往左边移动一点"
+                        spoken = "往左移一小步。"
+                    case .french:
+                        headline = "Décalez de \(meters) à gauche"
+                        detail = "Déplacez-vous vers la gauche"
+                        spoken = "Décalez-vous légèrement à gauche."
+                    case .singlish:
+                        headline = "Shift left \(meters) lah"
+                        detail = "Move to your left a bit"
+                        spoken = "Shift left a bit lah."
+                    }
                     cue = GuidanceCue(
                         direction: .stepLeft,
-                        headline: "Step \(cm) left",
-                        detail: "Shift to your left",
-                        spokenPhrase: "Step a little left.",
+                        headline: headline,
+                        detail: detail,
+                        spokenPhrase: spoken,
                         isAligned: false,
                         source: .arkit
                     )
@@ -430,20 +736,58 @@ enum ParallaxGeometry {
             } else {
                 let cm = String(format: "%.0f cm", absU * 100)
                 if up > 0 {
+                    let (headline, detail, spoken): (String, String, String)
+                    switch language {
+                    case .americanEnglish:
+                        headline = "Raise phone \(cm)"
+                        detail = "Lift the camera higher"
+                        spoken = "Raise the phone slightly."
+                    case .chinese:
+                        headline = "手机抬高 \(cm)"
+                        detail = "把相机往上抬高一点"
+                        spoken = "手机稍微抬高一点。"
+                    case .french:
+                        headline = "Montez de \(cm)"
+                        detail = "Levez l'appareil plus haut"
+                        spoken = "Montez légèrement le téléphone."
+                    case .singlish:
+                        headline = "Raise phone \(cm) lah"
+                        detail = "Lift the phone higher a bit"
+                        spoken = "Lift the phone up a bit lah."
+                    }
                     cue = GuidanceCue(
                         direction: .raiseCamera,
-                        headline: "Raise phone \(cm)",
-                        detail: "Lift the camera higher",
-                        spokenPhrase: "Raise the phone slightly.",
+                        headline: headline,
+                        detail: detail,
+                        spokenPhrase: spoken,
                         isAligned: false,
                         source: .arkit
                     )
                 } else {
+                    let (headline, detail, spoken): (String, String, String)
+                    switch language {
+                    case .americanEnglish:
+                        headline = "Lower phone \(cm)"
+                        detail = "Bring the camera lower"
+                        spoken = "Lower the phone slightly."
+                    case .chinese:
+                        headline = "手机放低 \(cm)"
+                        detail = "把相机往下放低一点"
+                        spoken = "手机稍微放低一点。"
+                    case .french:
+                        headline = "Baissez de \(cm)"
+                        detail = "Descendez l'appareil plus bas"
+                        spoken = "Baissez légèrement le téléphone."
+                    case .singlish:
+                        headline = "Lower phone \(cm) lah"
+                        detail = "Bring the phone lower a bit"
+                        spoken = "Lower the phone a bit lah."
+                    }
                     cue = GuidanceCue(
                         direction: .lowerCamera,
-                        headline: "Lower phone \(cm)",
-                        detail: "Bring the camera lower",
-                        spokenPhrase: "Lower the phone slightly.",
+                        headline: headline,
+                        detail: detail,
+                        spokenPhrase: spoken,
                         isAligned: false,
                         source: .arkit
                     )
@@ -452,31 +796,88 @@ enum ParallaxGeometry {
         } else if abs(yawDeg) > angleTol || abs(pitchDeg) > angleTol {
             if abs(yawDeg) >= abs(pitchDeg) {
                 let panRight = yawDeg > 0
+                let (headline, detail, spoken): (String, String, String)
+                switch language {
+                case .americanEnglish:
+                    headline = panRight ? "Turn slightly right" : "Turn slightly left"
+                    detail = "Position is locked — aim to match the ghost overlay"
+                    spoken = panRight ? "Turn slightly right." : "Turn slightly left."
+                case .chinese:
+                    headline = panRight ? "镜头稍微往右转" : "镜头稍微往左转"
+                    detail = "站位已锁定 — 转动镜头对准参考图"
+                    spoken = panRight ? "镜头稍微往右移。" : "镜头稍微往左移。"
+                case .french:
+                    headline = panRight ? "Tournez légèrement à droite" : "Tournez légèrement à gauche"
+                    detail = "Position verrouillée — alignez sur le calque"
+                    spoken = panRight ? "Visez légèrement à droite." : "Visez légèrement à gauche."
+                case .singlish:
+                    headline = panRight ? "Aim a bit right lah" : "Aim a bit left lah"
+                    detail = "Spot locked — turn phone to match ghost outline"
+                    spoken = panRight ? "Aim a bit more right lah." : "Aim a bit more left lah."
+                }
                 cue = GuidanceCue(
                     direction: panRight ? .panRight : .panLeft,
-                    headline: panRight ? "Turn slightly right" : "Turn slightly left",
-                    detail: "Position is locked — aim to match the ghost overlay",
-                    spokenPhrase: panRight ? "Turn slightly right." : "Turn slightly left.",
+                    headline: headline,
+                    detail: detail,
+                    spokenPhrase: spoken,
                     isAligned: false,
                     source: .arkit
                 )
             } else {
                 let tiltUp = pitchDeg > 0
+                let (headline, detail, spoken): (String, String, String)
+                switch language {
+                case .americanEnglish:
+                    headline = tiltUp ? "Tilt slightly up" : "Tilt slightly down"
+                    detail = "Position is locked — tilt to match the ghost overlay"
+                    spoken = tiltUp ? "Tilt slightly up." : "Tilt slightly down."
+                case .chinese:
+                    headline = tiltUp ? "镜头稍微往上抬" : "镜头稍微往下压"
+                    detail = "站位已锁定 — 俯仰镜头对准参考图"
+                    spoken = tiltUp ? "镜头稍微往上抬。" : "镜头稍微往下压。"
+                case .french:
+                    headline = tiltUp ? "Inclinez légèrement vers le haut" : "Inclinez légèrement vers le bas"
+                    detail = "Position verrouillée — inclinez sur le calque"
+                    spoken = tiltUp ? "Inclinez légèrement vers le haut." : "Inclinez légèrement vers le bas."
+                case .singlish:
+                    headline = tiltUp ? "Tilt up a bit lah" : "Tilt down a bit lah"
+                    detail = "Spot locked — tilt phone to match ghost outline"
+                    spoken = tiltUp ? "Tilt up a bit lah." : "Tilt down a bit lah."
+                }
                 cue = GuidanceCue(
                     direction: tiltUp ? .tiltUp : .tiltDown,
-                    headline: tiltUp ? "Tilt slightly up" : "Tilt slightly down",
-                    detail: "Position is locked — tilt to match the ghost overlay",
-                    spokenPhrase: tiltUp ? "Tilt slightly up." : "Tilt slightly down.",
+                    headline: headline,
+                    detail: detail,
+                    spokenPhrase: spoken,
                     isAligned: false,
                     source: .arkit
                 )
             }
         } else {
+            let (headline, detail, spoken): (String, String, String)
+            switch language {
+            case .americanEnglish:
+                headline = "Hold there — locked on!"
+                detail = "Exact viewpoint recovered. Tap shutter to take the photo."
+                spoken = "Hold there. Take the photo."
+            case .chinese:
+                headline = "保持不动 — 机位已锁定！"
+                detail = "已还原参考机位，点击快门即可拍摄。"
+                spoken = "保持不动，可以拍了。"
+            case .french:
+                headline = "Ne bougez plus — verrouillé !"
+                detail = "Angle exact retrouvé. Appuyez pour prendre la photo."
+                spoken = "Ne bougez plus. Prenez la photo."
+            case .singlish:
+                headline = "Steady lah — locked on!"
+                detail = "Exact spot matched already. Press shutter now!"
+                spoken = "Steady lah, hold there! Can snap already."
+            }
             cue = GuidanceCue(
                 direction: .holdThere,
-                headline: "Hold there — locked on!",
-                detail: "Exact viewpoint recovered. Tap shutter to take the photo.",
-                spokenPhrase: "Hold there. Take the photo.",
+                headline: headline,
+                detail: detail,
+                spokenPhrase: spoken,
                 isAligned: true,
                 source: .arkit
             )

@@ -501,8 +501,8 @@ function trackSingleLevelLk(
 }
 
 /**
- * Coarse-to-fine (2-level pyramid: half-res + full-res) iterative Lucas-Kanade optical flow
- * with Normalized Cross-Correlation (`minNcc = 0.72`) patch check so occluded or mismatched
+ * Coarse-to-fine (3-level pyramid: quarter-res + half-res + full-res) iterative Lucas-Kanade optical flow
+ * with Normalized Cross-Correlation (`minNcc = 0.58`) patch check so occluded or mismatched
  * regions immediately drop `valid: false`.
  */
 export function trackPointsKltWithNcc(
@@ -515,7 +515,7 @@ export function trackPointsKltWithNcc(
 ): TrackedPointResult[] {
   const windowRadius = options?.windowRadius ?? 4;
   const iterations = options?.iterations ?? 15;
-  const minNcc = options?.minNcc ?? 0.72;
+  const minNcc = options?.minNcc ?? 0.58;
 
   if (points.length === 0) return [];
   if (
@@ -529,12 +529,46 @@ export function trackPointsKltWithNcc(
 
   const prevHalf = downsampleHalf(prevGray, width, height);
   const currHalf = downsampleHalf(currGray, width, height);
+  const useQuarter = prevHalf.width >= 32 && prevHalf.height >= 32;
+  const prevQuarter = useQuarter
+    ? downsampleHalf(prevHalf.gray, prevHalf.width, prevHalf.height)
+    : null;
+  const currQuarter = useQuarter
+    ? downsampleHalf(currHalf.gray, currHalf.width, currHalf.height)
+    : null;
   const coarseRadius = Math.max(2, windowRadius - 1);
+  const quarterRadius = Math.max(2, windowRadius - 2);
 
   return points.map((pt) => {
-    // Level 1: coarse half-resolution estimate
     const pxHalf = pt.x * 0.5;
     const pyHalf = pt.y * 0.5;
+
+    let halfInitX = pxHalf;
+    let halfInitY = pyHalf;
+
+    // Level 2: quarter-resolution coarse estimate for larger handheld motion
+    if (prevQuarter && currQuarter) {
+      const pxQ = pt.x * 0.25;
+      const pyQ = pt.y * 0.25;
+      const quarter = trackSingleLevelLk(
+        prevQuarter.gray,
+        currQuarter.gray,
+        prevQuarter.width,
+        prevQuarter.height,
+        pxQ,
+        pyQ,
+        pxQ,
+        pyQ,
+        quarterRadius,
+        iterations
+      );
+      if (quarter.ok) {
+        halfInitX = quarter.qx * 2;
+        halfInitY = quarter.qy * 2;
+      }
+    }
+
+    // Level 1: half-resolution refinement
     const coarse = trackSingleLevelLk(
       prevHalf.gray,
       currHalf.gray,
@@ -542,8 +576,8 @@ export function trackPointsKltWithNcc(
       prevHalf.height,
       pxHalf,
       pyHalf,
-      pxHalf,
-      pyHalf,
+      halfInitX,
+      halfInitY,
       coarseRadius,
       iterations
     );
@@ -656,7 +690,7 @@ function estimateRegionTransform(
       tr.y,
       4
     );
-    if (seedNcc < 0.62) {
+    if (seedNcc < 0.45) {
       sp.alive = false;
       continue;
     }
@@ -797,7 +831,7 @@ function estimateRegionTransform(
 
   // Gate frame-to-frame scale and center jumps
   const relScaleJump = Math.abs(robustScale - prevScale) / Math.max(0.1, prevScale);
-  if (relScaleJump > 0.16) {
+  if (relScaleJump > 0.25) {
     return {
       ok: false,
       reason: `Abrupt scale jump on "${label}" (${Math.round(relScaleJump * 100)}% in one step). Hold steadier or re-analyze.`,
@@ -813,7 +847,7 @@ function estimateRegionTransform(
     finalCxNorm - prevCenterXNorm,
     finalCyNorm - prevCenterYNorm
   );
-  if (centerJumpNorm > 95) {
+  if (centerJumpNorm > 160) {
     return {
       ok: false,
       reason: `Camera moved too abruptly (${Math.round(centerJumpNorm)} units). Hold steadier or re-analyze.`,
@@ -830,18 +864,33 @@ function estimateRegionTransform(
   const halfW = 0.5 * seedW * robustScale;
   const halfH = 0.5 * seedH * robustScale;
 
+  if (
+    finalCxNorm < 20 ||
+    finalCyNorm < 20 ||
+    finalCxNorm > 980 ||
+    finalCyNorm > 980
+  ) {
+    return {
+      ok: false,
+      reason: `"${label}" moved out of the camera frame.`,
+      inliers: inlierCount,
+      box: seedBox,
+      scaleFromSeed: robustScale,
+      centerXNorm: finalCxNorm,
+      centerYNorm: finalCyNorm,
+    };
+  }
+
   const updatedBox: NormalizedBox = {
-    ymin: finalCyNorm - halfH,
-    xmin: finalCxNorm - halfW,
-    ymax: finalCyNorm + halfH,
-    xmax: finalCxNorm + halfW,
+    ymin: Math.max(4, Math.min(990, finalCyNorm - halfH)),
+    xmin: Math.max(4, Math.min(990, finalCxNorm - halfW)),
+    ymax: Math.min(996, Math.max(10, finalCyNorm + halfH)),
+    xmax: Math.min(996, Math.max(10, finalCxNorm + halfW)),
   };
 
   if (
-    updatedBox.xmin <= 3 ||
-    updatedBox.ymin <= 3 ||
-    updatedBox.xmax >= 997 ||
-    updatedBox.ymax >= 997
+    updatedBox.xmax - updatedBox.xmin < 16 ||
+    updatedBox.ymax - updatedBox.ymin < 16
   ) {
     return {
       ok: false,
@@ -906,14 +955,14 @@ export function createLocalParallaxTracker(
     width,
     height,
     nearLandmark.trialBox,
-    { maxCorners: 16, minDistance: 5, minEigen: 25 }
+    { maxCorners: 24, minDistance: 4, minEigen: 15 }
   );
   const farCorners = detectShiTomasiFeatures(
     seedGray,
     width,
     height,
     farLandmark.trialBox,
-    { maxCorners: 16, minDistance: 5, minEigen: 25 }
+    { maxCorners: 24, minDistance: 4, minEigen: 15 }
   );
 
   if (nearCorners.length < 5 || farCorners.length < 5) {
@@ -1016,7 +1065,7 @@ export function createLocalParallaxTracker(
         width,
         height,
         nearPoints.map((p) => ({ x: p.currX, y: p.currY })),
-        { windowRadius: 4, iterations: 15, minNcc: 0.72 }
+        { windowRadius: 4, iterations: 15, minNcc: 0.58 }
       );
 
       const farStepTracks = trackPointsKltWithNcc(
@@ -1025,7 +1074,7 @@ export function createLocalParallaxTracker(
         width,
         height,
         farPoints.map((p) => ({ x: p.currX, y: p.currY })),
-        { windowRadius: 4, iterations: 15, minNcc: 0.72 }
+        { windowRadius: 4, iterations: 15, minNcc: 0.58 }
       );
 
       const nearEst = estimateRegionTransform(

@@ -115,7 +115,33 @@ describe('Parallax M2/M4A core API routes (guidance, voice cues, sample pair)', 
       .send({ cueId: 'MOVE_CLOSER' });
     expect(second.status).toBe(200);
     expect(second.headers['x-parallax-tts-cache']).toBe('HIT');
+    expect(second.headers['x-parallax-cue-language']).toBe('en-US');
     expect(synthMock).toHaveBeenCalledTimes(1);
+
+    // Non-ASCII language (Chinese) succeeds with percent-encoded header
+    const zhRes = await request(app)
+      .post('/api/voice/cue')
+      .send({ cueId: 'MOVE_CLOSER', language: 'zh-CN' });
+    expect(zhRes.status).toBe(200);
+    expect(zhRes.headers['x-parallax-cue-language']).toBe('zh-CN');
+    expect(decodeURIComponent(zhRes.headers['x-parallax-cue-phrase'])).toBe(
+      '往前走一小步。'
+    );
+    expect(synthMock).toHaveBeenCalledTimes(2);
+
+    // Singlish succeeds with ASCII header
+    const sgRes = await request(app)
+      .post('/api/voice/cue')
+      .send({ cueId: 'HOLD_CLOSE', language: 'en-SG' });
+    expect(sgRes.status).toBe(200);
+    expect(sgRes.headers['x-parallax-cue-language']).toBe('en-SG');
+    expect(sgRes.headers['x-parallax-cue-phrase']).toBe('Steady lah, hold there!');
+
+    // Unsupported language rejected with 400
+    const badLang = await request(app)
+      .post('/api/voice/cue')
+      .send({ cueId: 'MOVE_CLOSER', language: 'xx-XX' });
+    expect(badLang.status).toBe(400);
   });
 
   it('serves sample pair metadata and valid JPEG images on GET /api/sample', async () => {

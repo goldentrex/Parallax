@@ -8,6 +8,7 @@ export interface ServerConfig {
   gcpFallbackLocation: string;
   apiKey?: string;
   visionModel: string;
+  visionFallbackModels: string[];
   ttsModel: string;
   ttsFallbackModel: string;
   maxUploadBytes: number;
@@ -43,6 +44,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     gcpFallbackLocation: env.GOOGLE_CLOUD_FALLBACK_LOCATION?.trim() || 'us-central1',
     apiKey,
     visionModel: env.GEMINI_VISION_MODEL?.trim() || 'gemini-4-hydrogen',
+    visionFallbackModels: env.GEMINI_VISION_FALLBACK_MODELS
+      ? env.GEMINI_VISION_FALLBACK_MODELS.split(',')
+          .map((m) => m.trim())
+          .filter(Boolean)
+      : ['gemini-3.8-flash', 'gemini-3.5-flash'],
     ttsModel: env.GEMINI_TTS_MODEL?.trim() || 'gemini-3.8-flash-lite-tts',
     ttsFallbackModel: env.GEMINI_TTS_FALLBACK_MODEL?.trim() || 'gemini-3.8-flash-tts',
     maxUploadBytes: Number(env.MAX_UPLOAD_BYTES) || 10 * 1024 * 1024,

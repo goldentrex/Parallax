@@ -25,7 +25,17 @@ import {
   getSamplePairInfo,
   type SampleSlot,
 } from './samplePair.js';
-import { InvalidCueIdError, VoiceCueService } from './voiceCueService.js';
+import {
+  InvalidCueIdError,
+  InvalidLanguageError,
+  VoiceCueService,
+} from './voiceCueService.js';
+import {
+  createLiveTalkbackService,
+  InvalidTalkbackRequestError,
+  resolveLiveModel,
+  type LiveTalkbackService,
+} from './liveTalkbackService.js';
 import { evaluateQualitativeGeometry } from '../shared/geometry.js';
 import type { ApiErrorResponse } from '../shared/types.js';
 
@@ -39,6 +49,7 @@ const ALLOWED_MIMES = new Set([
 export interface AppDependencies {
   config?: ServerConfig;
   gemini?: GeminiService;
+  liveTalkback?: LiveTalkbackService;
   logSink?: (line: string) => void;
 }
 
@@ -49,14 +60,33 @@ export function createApp(deps: AppDependencies = {}): Express {
 
   const app = express();
   app.disable('x-powered-by');
-  app.use(express.json({ limit: '4kb' }));
+  const smallJsonParser = express.json({ limit: '4kb' });
+  const talkbackJsonParser = express.json({ limit: '512kb' });
+  app.use((req, res, next) => {
+    if (req.path === '/api/live/talkback') {
+      talkbackJsonParser(req, res, next);
+      return;
+    }
+    smallJsonParser(req, res, next);
+  });
 
-  const voiceCueService = new VoiceCueService(async (phrase) => {
+  const voiceCueService = new VoiceCueService(async (phrase, language) => {
     if (!gemini.synthesizePhrase) {
       throw new Error('TTS phrase synthesis is not configured on this server.');
     }
-    return gemini.synthesizePhrase(phrase);
+    return gemini.synthesizePhrase(phrase, language);
   });
+
+  const liveModel = resolveLiveModel();
+  const liveTalkbackService =
+    deps.liveTalkback ??
+    createLiveTalkbackService({
+      config,
+      liveModel,
+      synthesizePhraseFallback: gemini.synthesizePhrase
+        ? (phrase) => gemini.synthesizePhrase!(phrase)
+        : undefined,
+    });
 
   // Strict in-memory upload handling: personal photos are NEVER written to disk.
   const upload = multer({
@@ -82,11 +112,15 @@ export function createApp(deps: AppDependencies = {}): Express {
       backend: config.backend,
       visionModel: config.visionModel,
       ttsModel: config.ttsModel,
+      liveModel,
       maxUploadBytes: config.maxUploadBytes,
       capabilities: {
         qualitativeGuidance: true,
         calibratedMode: true,
         voiceCues: Boolean(gemini.synthesizePhrase),
+        liveTalkback: true,
+        localOpticalFlowTracking: true,
+        localPoseCue: true,
         samplePair: true,
       },
     });
@@ -481,8 +515,12 @@ export function createApp(deps: AppDependencies = {}): Express {
     voiceCueTimestamps.push(now);
 
     try {
-      const cueId = (req.body as { cueId?: unknown } | undefined)?.cueId;
-      const audio = await voiceCueService.getCueAudio(cueId);
+      const reqBody = req.body as
+        | { cueId?: unknown; language?: unknown }
+        | undefined;
+      const cueId = reqBody?.cueId;
+      const language = reqBody?.language;
+      const audio = await voiceCueService.getCueAudio(cueId, language);
 
       logSafe(
         {
@@ -493,21 +531,27 @@ export function createApp(deps: AppDependencies = {}): Express {
           durationMs: performance.now() - start,
           model: audio.modelUsed,
           backend: config.backend,
-          note: `cue=${audio.cueId} cache=${audio.cache} bytes=${audio.wavBuffer.byteLength}`,
+          note: `cue=${audio.cueId} lang=${audio.language} cache=${audio.cache} bytes=${audio.wavBuffer.byteLength}`,
         },
         logSink
       );
 
+      // HTTP headers require ASCII/ISO-8859-1; percent-encode non-ASCII phrases (e.g., zh-CN, fr-FR)
+      const headerSafePhrase = /[^\x20-\x7E]/.test(audio.phrase)
+        ? encodeURIComponent(audio.phrase)
+        : audio.phrase;
+
       res.setHeader('Content-Type', 'audio/wav');
       res.setHeader('Content-Length', String(audio.wavBuffer.byteLength));
       res.setHeader('X-Parallax-Cue-Id', audio.cueId);
-      res.setHeader('X-Parallax-Cue-Phrase', audio.phrase);
+      res.setHeader('X-Parallax-Cue-Language', audio.language);
+      res.setHeader('X-Parallax-Cue-Phrase', headerSafePhrase);
       res.setHeader('X-Parallax-TTS-Model', audio.modelUsed);
       res.setHeader('X-Parallax-TTS-Cache', audio.cache);
       res.setHeader('X-Parallax-TTS-Latency-Ms', String(audio.latencyMs));
       res.status(200).send(audio.wavBuffer);
     } catch (err) {
-      if (err instanceof InvalidCueIdError) {
+      if (err instanceof InvalidCueIdError || err instanceof InvalidLanguageError) {
         res.status(400).json({
           ok: false,
           code: 'INVALID_UPLOAD',
@@ -540,6 +584,124 @@ export function createApp(deps: AppDependencies = {}): Express {
         retryable: true,
       } satisfies ApiErrorResponse);
     }
+  });
+
+  // Prompt 4B: Grounded push-to-talk Gemini Live talkback ("Repeat that" & "Why am I moving?")
+  const talkbackTimestamps: number[] = [];
+  const TALKBACK_WINDOW_MS = 60_000;
+  const TALKBACK_MAX_CALLS = 20;
+
+  app.post('/api/live/talkback', async (req: Request, res: Response) => {
+    const start = performance.now();
+    const now = Date.now();
+    while (
+      talkbackTimestamps.length > 0 &&
+      now - talkbackTimestamps[0] > TALKBACK_WINDOW_MS
+    ) {
+      talkbackTimestamps.shift();
+    }
+
+    if (talkbackTimestamps.length >= TALKBACK_MAX_CALLS) {
+      res.status(429).json({
+        ok: false,
+        code: 'RATE_LIMITED',
+        message: 'Talkback rate limit reached. Wait a moment and retry.',
+        retryable: true,
+      } satisfies ApiErrorResponse);
+      return;
+    }
+
+    talkbackTimestamps.push(now);
+
+    try {
+      const response = await liveTalkbackService.handleTalkback(req.body);
+      logSafe(
+        {
+          event: 'live_talkback_completed',
+          method: req.method,
+          path: req.path,
+          status: 200,
+          durationMs: performance.now() - start,
+          model: response.modelUsed,
+          backend: config.backend,
+          note: `transport=${response.transport} intent=${response.recognizedIntent}`,
+        },
+        logSink
+      );
+      res.status(200).json(response);
+    } catch (err) {
+      if (err instanceof InvalidTalkbackRequestError) {
+        res.status(400).json({
+          ok: false,
+          code: 'INVALID_UPLOAD',
+          message: err.message,
+          retryable: false,
+        } satisfies ApiErrorResponse);
+        return;
+      }
+
+      logSafe(
+        {
+          event: 'live_talkback_error',
+          method: req.method,
+          path: req.path,
+          status: 503,
+          durationMs: performance.now() - start,
+          model: liveModel,
+          backend: config.backend,
+          errorCode: 'GEMINI_UNAVAILABLE',
+          note: err instanceof Error ? err.message : 'Live talkback failed',
+        },
+        logSink
+      );
+      res.status(503).json({
+        ok: false,
+        code: 'GEMINI_UNAVAILABLE',
+        message:
+          'Voice talkback is temporarily unavailable. Use Replay or Framing Details below.',
+        retryable: true,
+      } satisfies ApiErrorResponse);
+    }
+  });
+
+  // Honest Gemini Live endpoint smoke check (no TTS fallback)
+  const liveSmokeTimestamps: number[] = [];
+  app.post('/api/smoke/live', async (req: Request, res: Response) => {
+    const now = Date.now();
+    while (
+      liveSmokeTimestamps.length > 0 &&
+      now - liveSmokeTimestamps[0] > 60_000
+    ) {
+      liveSmokeTimestamps.shift();
+    }
+    if (liveSmokeTimestamps.length >= 6) {
+      res.status(429).json({
+        ok: false,
+        code: 'RATE_LIMITED',
+        message: 'Live smoke check rate limit exceeded.',
+        retryable: true,
+      } satisfies ApiErrorResponse);
+      return;
+    }
+    liveSmokeTimestamps.push(now);
+
+    const smoke = await liveTalkbackService.runLiveSmokeCheck();
+    logSafe(
+      {
+        event: 'live_smoke_check',
+        method: req.method,
+        path: req.path,
+        status: smoke.ok ? 200 : 503,
+        durationMs: smoke.latencyMs,
+        model: smoke.modelUsed ?? smoke.modelRequested,
+        backend: config.backend,
+        note: smoke.ok
+          ? `Live WAV bytes=${smoke.byteLength}`
+          : smoke.error,
+      },
+      logSink
+    );
+    res.status(smoke.ok ? 200 : 503).json(smoke);
   });
 
   // Serve built client assets when dist/public exists

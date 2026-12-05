@@ -2,6 +2,11 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import type { GuidanceCueId } from '../../shared/geometry';
 import type { LandmarkCorrespondence } from '../../shared/types';
 import {
+  DEFAULT_GUIDANCE_LANGUAGE,
+  getLocalizedGuidanceCopy,
+  type GuidanceLanguage,
+} from '../../shared/voiceCues';
+import {
   createContinuousTrackerController,
   type ContinuousTrackerDiagnostics,
 } from '../lib/continuousTracker';
@@ -19,6 +24,7 @@ interface LiveCameraViewProps {
   nearLandmark?: LandmarkCorrespondence | null;
   farLandmark?: LandmarkCorrespondence | null;
   lastCueHeadline?: string | null;
+  guidanceLanguage?: GuidanceLanguage;
   isAnalyzing: boolean;
   onCaptureForCheck: (still: CapturedStill) => void;
   onCaptureFinalSave?: (still: CapturedStill) => void;
@@ -36,6 +42,7 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
   nearLandmark,
   farLandmark,
   lastCueHeadline,
+  guidanceLanguage = DEFAULT_GUIDANCE_LANGUAGE,
   isAnalyzing,
   onCaptureForCheck,
   onCaptureFinalSave,
@@ -410,7 +417,7 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
           <div className="ios-cam-cue-pill" role="status">
             <span className="ios-cam-cue-dot" aria-hidden="true" style={{ background: '#34c759' }} />
             <span>
-              {trackDiag.guidance.headline}{' '}
+              {getLocalizedGuidanceCopy(trackDiag.guidance.cueId, guidanceLanguage).headline}{' '}
               <em style={{ opacity: 0.72, fontStyle: 'normal', fontSize: '0.78em' }}>
                 · Live {trackDiag.fps.toFixed(0)}Hz
               </em>

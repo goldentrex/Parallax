@@ -110,11 +110,23 @@ struct RootHandoffView: View {
             VStack(spacing: 0) {
                 // Minimal top bar
                 HStack(spacing: 10) {
-                    Text("Parallax")
-                        .font(.system(size: 19, weight: .semibold, design: .default))
-                        .tracking(-0.3)
-                        .foregroundStyle(AppTheme.textPrimary)
-                        .shadow(color: .black.opacity(0.35), radius: 6, y: 1)
+                    HStack(spacing: 8) {
+                        ZStack {
+                            Circle()
+                                .fill(Color(hex: 0x06B6D4).opacity(0.28))
+                                .frame(width: 22, height: 22)
+                            Circle()
+                                .fill(Color(hex: 0x06B6D4))
+                                .frame(width: 13.2, height: 13.2)
+                        }
+                        .accessibilityHidden(true)
+
+                        Text("Parallax")
+                            .font(.system(size: 19, weight: .semibold, design: .default))
+                            .tracking(-0.3)
+                            .foregroundStyle(AppTheme.textPrimary)
+                            .shadow(color: .black.opacity(0.35), radius: 6, y: 1)
+                    }
 
                     if !viewModel.arManager.trackingHealth.isUsable {
                         HStack(spacing: 5) {

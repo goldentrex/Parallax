@@ -65,7 +65,7 @@ export interface StartContinuousTrackingResult {
 }
 
 const TRACK_WIDTH = 320;
-const DEFAULT_INTERVAL_MS = 165; // ~6.06 Hz
+const DEFAULT_INTERVAL_MS = 90; // ~11 Hz for smaller inter-frame handheld motion
 const DEFAULT_VOICE_COOLDOWN_MS = 4500;
 
 const nowMs = (): number =>
@@ -112,6 +112,8 @@ export function createContinuousTrackerController(
   let sessionSeq = 0;
   let startWallMs = 0;
   let lastSpokenCueId: GuidanceCueId | null = null;
+  let candidateCueId: GuidanceCueId | null = null;
+  let candidateFrames = 0;
   let lastVoiceAtMs = -Infinity;
   let voiceCooldownMs = DEFAULT_VOICE_COOLDOWN_MS;
   let tickTimestamps: number[] = [];
@@ -213,13 +215,28 @@ export function createContinuousTrackerController(
     callbacks?.onTrackingLost?.();
   }
 
-  function maybeSpeakStableCue(cueId: GuidanceCueId) {
+  function maybeSpeakStableCue(cueId: GuidanceCueId, immediate = false) {
     if (!callbacks?.onStableVoiceCue) return;
     if (cueId.startsWith('UNCLEAR_')) return;
+
+    if (cueId === candidateCueId) {
+      candidateFrames += 1;
+    } else {
+      candidateCueId = cueId;
+      candidateFrames = 1;
+    }
+
+    // Require brief stability (2 frames ≈ 330ms at 6Hz) so mid-movement jitter doesn't chatter,
+    // while allowing initial lock or aligned confirmation ("HOLD_CLOSE") promptly.
+    const requiredFrames = immediate || cueId === 'HOLD_CLOSE' ? 1 : 2;
+    if (candidateFrames < requiredFrames) {
+      return;
+    }
+
     if (cueId === lastSpokenCueId) return;
 
     const now = nowMs();
-    if (now - lastVoiceAtMs < voiceCooldownMs) {
+    if (!immediate && cueId !== 'HOLD_CLOSE' && now - lastVoiceAtMs < voiceCooldownMs) {
       return;
     }
 
@@ -240,6 +257,8 @@ export function createContinuousTrackerController(
       stepBusy = false;
       tickTimestamps = [];
       lastSpokenCueId = null;
+      candidateCueId = null;
+      candidateFrames = 0;
       voiceCooldownMs = input.voiceCooldownMs ?? DEFAULT_VOICE_COOLDOWN_MS;
 
       const { videoElement, referenceImage, nearLandmark, farLandmark } = input;
@@ -316,7 +335,7 @@ export function createContinuousTrackerController(
       }
 
       const firstCueLatencyMs = Math.max(1, Math.round(nowMs() - startWallMs));
-      const intervalMs = Math.max(100, input.intervalMs ?? DEFAULT_INTERVAL_MS);
+      const intervalMs = Math.max(60, input.intervalMs ?? DEFAULT_INTERVAL_MS);
       tickTimestamps.push(nowMs());
 
       emit({
@@ -331,7 +350,7 @@ export function createContinuousTrackerController(
         trackedFarBox: firstStep.trackedFarBox,
       });
 
-      maybeSpeakStableCue(firstStep.guidance.cueId);
+      maybeSpeakStableCue(firstStep.guidance.cueId, true);
 
       const runTick = () => {
         if (activeSeq !== sessionSeq || !tracker || stepBusy) return;
@@ -402,7 +421,7 @@ export function createContinuousTrackerController(
                 opts?: { timeout: number }
               ) => number;
             }
-          ).requestIdleCallback(runTick, { timeout: 80 });
+          ).requestIdleCallback(runTick, { timeout: 50 });
         } else {
           runTick();
         }

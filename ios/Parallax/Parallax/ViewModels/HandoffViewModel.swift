@@ -25,6 +25,16 @@ final class HandoffViewModel: ObservableObject {
 
     // Calibration & Settings
     @Published var calibration = CalibrationConfig()
+    @Published var guidanceLanguage: GuidanceLanguage {
+        didSet {
+            UserDefaults.standard.set(guidanceLanguage.rawValue, forKey: Self.guidanceLanguageKey)
+            if guidanceLanguage != oldValue {
+                arManager.guidanceLanguage = guidanceLanguage
+                voiceManager.language = guidanceLanguage
+                reapplyCalibration()
+            }
+        }
+    }
     @Published var serverBaseURL: String {
         didSet {
             UserDefaults.standard.set(serverBaseURL, forKey: Self.serverURLKey)
@@ -54,9 +64,16 @@ final class HandoffViewModel: ObservableObject {
     private var wasAligned: Bool = false
 
     private static let serverURLKey = "parallax.serverBaseURL"
+    private static let guidanceLanguageKey = "parallax.guidanceLanguage"
     static let defaultServerURL = "https://parallax-zwagwbd2oa-as.a.run.app"
 
     init() {
+        let savedLangRaw = UserDefaults.standard.string(forKey: Self.guidanceLanguageKey) ?? ""
+        let initialLanguage = GuidanceLanguage(rawValue: savedLangRaw) ?? .americanEnglish
+        self.guidanceLanguage = initialLanguage
+        self.arManager.guidanceLanguage = initialLanguage
+        self.voiceManager.language = initialLanguage
+
         let saved = UserDefaults.standard.string(forKey: Self.serverURLKey)?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if saved.isEmpty || saved.contains("localhost") || saved.contains("127.0.0.1") {
@@ -95,7 +112,8 @@ final class HandoffViewModel: ObservableObject {
                     self.voiceManager.speakIfNeeded(
                         delta.cue.spokenPhrase,
                         cueId: delta.cue.direction.serverCueId,
-                        serverBaseURL: self.serverBaseURL
+                        serverBaseURL: self.serverBaseURL,
+                        isAligned: delta.cue.isAligned
                     )
                 }
             }
@@ -287,12 +305,22 @@ final class HandoffViewModel: ObservableObject {
     func reapplyCalibration() {
         if let res = latestGeminiResult, res.matched,
            let near = res.nearLandmark, let far = res.farLandmark {
-            latestGeometry = ParallaxGeometry.analyze(near: near, far: far, calibration: calibration)
+            latestGeometry = ParallaxGeometry.analyze(
+                near: near,
+                far: far,
+                calibration: calibration,
+                language: guidanceLanguage
+            )
         }
         for i in trials.indices {
             if let res = trials[i].geminiResult, res.matched,
                let near = res.nearLandmark, let far = res.farLandmark {
-                trials[i].geometryAnalysis = ParallaxGeometry.analyze(near: near, far: far, calibration: calibration)
+                trials[i].geometryAnalysis = ParallaxGeometry.analyze(
+                    near: near,
+                    far: far,
+                    calibration: calibration,
+                    language: guidanceLanguage
+                )
             }
         }
     }
@@ -308,6 +336,7 @@ final class HandoffViewModel: ObservableObject {
 
         let url = serverBaseURL
         let currentCal = calibration
+        let currentLang = guidanceLanguage
 
         geminiTask = Task { [weak self] in
             guard let self else { return }
@@ -328,7 +357,8 @@ final class HandoffViewModel: ObservableObject {
                     computedGeometry = ParallaxGeometry.analyze(
                         near: near,
                         far: far,
-                        calibration: currentCal
+                        calibration: currentCal,
+                        language: currentLang
                     )
                 }
 
@@ -349,6 +379,7 @@ final class HandoffViewModel: ObservableObject {
                             cue.spokenPhrase,
                             cueId: cue.direction.serverCueId,
                             serverBaseURL: self.serverBaseURL,
+                            isAligned: cue.isAligned,
                             force: true
                         )
                     }

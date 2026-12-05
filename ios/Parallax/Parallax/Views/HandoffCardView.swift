@@ -98,21 +98,67 @@ struct HandoffCardView: View {
 
                 // Streamlined bottom actions
                 VStack(spacing: 12) {
-                    HStack(spacing: 10) {
-                        Image(systemName: viewModel.voiceManager.isEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(viewModel.voiceManager.isEnabled ? AppTheme.textPrimary : AppTheme.textMuted)
-                            .frame(width: 22)
-                        Text("Voice Cues")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(AppTheme.textPrimary)
-                        Spacer()
-                        Toggle("", isOn: $viewModel.voiceManager.isEnabled)
-                            .labelsHidden()
-                            .tint(AppTheme.success)
+                    VStack(spacing: 0) {
+                        HStack(spacing: 10) {
+                            Image(systemName: viewModel.voiceManager.isEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(viewModel.voiceManager.isEnabled ? AppTheme.textPrimary : AppTheme.textMuted)
+                                .frame(width: 22)
+                            Text("Voice Cues")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(AppTheme.textPrimary)
+                            Spacer()
+                            Toggle("", isOn: $viewModel.voiceManager.isEnabled)
+                                .labelsHidden()
+                                .tint(AppTheme.success)
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 12)
+
+                        Divider()
+                            .overlay(AppTheme.hairline)
+                            .padding(.horizontal, 16)
+
+                        HStack(spacing: 10) {
+                            Image(systemName: "globe")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(AppTheme.textPrimary)
+                                .frame(width: 22)
+                            Text("Guidance Language")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(AppTheme.textPrimary)
+                            Spacer()
+                            Menu {
+                                ForEach(GuidanceLanguage.allCases) { lang in
+                                    Button {
+                                        viewModel.guidanceLanguage = lang
+                                    } label: {
+                                        if viewModel.guidanceLanguage == lang {
+                                            Label(lang.displayName, systemImage: "checkmark")
+                                        } else {
+                                            Text(lang.displayName)
+                                        }
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Text(viewModel.guidanceLanguage.displayName)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(AppTheme.textPrimary)
+                                    Image(systemName: "chevron.up.chevron.down")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(AppTheme.textSecondary)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(Color.white.opacity(0.12))
+                                .clipShape(Capsule())
+                            }
+                            .accessibilityLabel("Select guidance language")
+                        }
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 11)
                     }
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 12)
                     .background(.ultraThinMaterial)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay(

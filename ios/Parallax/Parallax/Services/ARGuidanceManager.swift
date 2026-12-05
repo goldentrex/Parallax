@@ -34,6 +34,7 @@ final class ARGuidanceManager: NSObject, ObservableObject {
     @Published var cameraPermissionDenied: Bool = false
     @Published var livePoseDelta: ParallaxGeometry.ARPoseDelta?
     @Published var sessionRunning: Bool = false
+    var guidanceLanguage: GuidanceLanguage = .americanEnglish
 
     let sceneView: ARSCNView = {
         let view = ARSCNView(frame: .zero)
@@ -222,7 +223,8 @@ extension ARGuidanceManager: ARSessionDelegate {
                     self.livePoseDelta = ParallaxGeometry.arPoseDelta(
                         referenceWorldPosition: refPos,
                         referencePortraitViewMatrix: refView,
-                        currentPortraitViewMatrix: currentViewMatrix
+                        currentPortraitViewMatrix: currentViewMatrix,
+                        language: self.guidanceLanguage
                     )
                 }
             case .limited(let reason):

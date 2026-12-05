@@ -16,17 +16,21 @@ import {
   FPS,
   HEIGHT,
   WIDTH,
+  buildLiveDemoStageScene,
   scene1Hook,
+  scene1bDemoIntro,
   scene2LiveDemoPlaceholder,
   scene2bMathDrop,
   scene3Physics,
   scene4GeminiFlow,
+  scene4bUseCases,
   scene5Outro,
   type SceneSpec,
 } from './scenes.js';
 
 const VIDEO_DIR = path.resolve(process.cwd(), 'video');
 const INPUT_DIR = path.join(VIDEO_DIR, 'input');
+const AUDIO_DIR = path.join(VIDEO_DIR, 'output', 'audio');
 const SEGMENTS_DIR = path.join(VIDEO_DIR, 'output', 'segments');
 const PREVIEWS_DIR = path.join(VIDEO_DIR, 'output', 'previews');
 const FINAL_MP4 = path.join(VIDEO_DIR, 'output', 'parallax-submission.mp4');
@@ -192,25 +196,53 @@ async function renderCodedScene(scene: SceneSpec, outMp4: string): Promise<void>
   });
 }
 
-function normalizeUserDemoClip(inputPath: string, outMp4: string): void {
-  console.log(`Normalizing live demo clip: ${inputPath}`);
+async function compositeUserDemoClip(inputPath: string, outMp4: string): Promise<void> {
+  console.log(`Compositing vertical live demo clip onto animated iPhone stage: ${inputPath}`);
+  const demoDur = probeDurationSec(inputPath);
   const withAudio = hasAudioStream(inputPath);
-  const vf = [
-    `scale=${WIDTH}:${HEIGHT}:force_original_aspect_ratio=decrease`,
-    `pad=${WIDTH}:${HEIGHT}:(ow-iw)/2:(oh-ih)/2:color=#ffffff`,
-    `fps=${FPS}`,
-    `format=yuv420p`,
-  ].join(',');
+
+  // 1. Render animated white iPhone stage + synced right-side callouts
+  const stageMp4 = path.join(SEGMENTS_DIR, '02-live-demo-stage-bg.mp4');
+  const stageScene = buildLiveDemoStageScene(demoDur);
+  await renderCodedScene(stageScene, stageMp4);
+
+  // 2. Generate crisp anti-aliased rounded-corner alpha mask (422x918, rx=42) for the iPhone screen
+  const phoneW = 422;
+  const phoneH = 918;
+  const maskPng = path.join(SEGMENTS_DIR, 'iphone-screen-mask.png');
+  await sharp(
+    Buffer.from(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${phoneW}" height="${phoneH}"><rect width="${phoneW}" height="${phoneH}" fill="#000000"/><rect x="0" y="0" width="${phoneW}" height="${phoneH}" rx="42" ry="42" fill="#ffffff"/></svg>`
+    )
+  )
+    .png()
+    .toFile(maskPng);
+
+  // 3. Composite scaled 30fps phone screen with rounded corners at (175, 81) + keep real phone audio!
+  const filterComplex = [
+    `[1:v]fps=${FPS},scale=${phoneW}:${phoneH}:force_original_aspect_ratio=increase,crop=${phoneW}:${phoneH},format=rgba[phone_raw]`,
+    `[2:v]format=gray[mask]`,
+    `[phone_raw][mask]alphamerge[phone_round]`,
+    `[0:v][phone_round]overlay=x=175:y=81:shortest=1,format=yuv420p[vout]`,
+  ].join(';');
 
   const args = withAudio
     ? [
         '-y',
         '-i',
+        stageMp4,
+        '-i',
         inputPath,
-        '-vf',
-        vf,
-        '-af',
-        'loudnorm=I=-16:TP=-1.5:LRA=11',
+        '-loop',
+        '1',
+        '-i',
+        maskPng,
+        '-filter_complex',
+        `${filterComplex};[1:a]aresample=48000,aformat=channel_layouts=stereo,loudnorm=I=-15:TP=-1.5:LRA=11[aout]`,
+        '-map',
+        '[vout]',
+        '-map',
+        '[aout]',
         '-c:v',
         'libx264',
         '-preset',
@@ -222,11 +254,12 @@ function normalizeUserDemoClip(inputPath: string, outMp4: string): void {
         '-c:a',
         'aac',
         '-b:a',
-        '160k',
+        '192k',
         '-ar',
         '48000',
         '-ac',
         '2',
+        '-shortest',
         '-movflags',
         '+faststart',
         outMp4,
@@ -234,13 +267,23 @@ function normalizeUserDemoClip(inputPath: string, outMp4: string): void {
     : [
         '-y',
         '-i',
+        stageMp4,
+        '-i',
         inputPath,
+        '-loop',
+        '1',
+        '-i',
+        maskPng,
         '-f',
         'lavfi',
         '-i',
         'anullsrc=channel_layout=stereo:sample_rate=48000',
-        '-vf',
-        vf,
+        '-filter_complex',
+        filterComplex,
+        '-map',
+        '[vout]',
+        '-map',
+        '3:a:0',
         '-c:v',
         'libx264',
         '-preset',
@@ -252,7 +295,7 @@ function normalizeUserDemoClip(inputPath: string, outMp4: string): void {
         '-c:a',
         'aac',
         '-b:a',
-        '160k',
+        '192k',
         '-ar',
         '48000',
         '-ac',
@@ -263,7 +306,152 @@ function normalizeUserDemoClip(inputPath: string, outMp4: string): void {
         outMp4,
       ];
 
-  execFileSync('ffmpeg', args, { stdio: 'inherit' });
+  execFileSync('ffmpeg', args, { stdio: 'pipe' });
+
+  // Save a composite preview frame right around t=23.5s (green "Steady lah — locked on!" moment)
+  const sampleT = Math.min(Math.max(1, demoDur * 0.74), Math.max(1, demoDur - 1));
+  execFileSync(
+    'ffmpeg',
+    [
+      '-y',
+      '-ss',
+      sampleT.toFixed(2),
+      '-i',
+      outMp4,
+      '-frames:v',
+      '1',
+      path.join(PREVIEWS_DIR, '02-live-demo-composite.png'),
+    ],
+    { stdio: 'pipe' }
+  );
+}
+
+/**
+ * Muxes cached Gemini 3.8 TTS narration onto a coded scene MP4 (-c:v copy, <1s).
+ * Background music is layered continuously in ONE seamless pass across the full stitched video.
+ */
+function muxSceneNarration(
+  videoMp4: string,
+  sceneId: string,
+  durationSec: number,
+  outMp4: string
+): void {
+  const voicePath = path.join(AUDIO_DIR, `${sceneId}.wav`);
+  if (!fs.existsSync(voicePath)) {
+    fs.copyFileSync(videoMp4, outMp4);
+    return;
+  }
+
+  const vDur = probeDurationSec(voicePath);
+  const maxVoiceDur = Math.max(1, durationSec - 0.35);
+  const tempo = vDur > maxVoiceDur ? Math.min(1.15, vDur / maxVoiceDur) : 1.0;
+  const tempoFilter = tempo > 1.005 ? `atempo=${tempo.toFixed(3)},` : '';
+
+  execFileSync(
+    'ffmpeg',
+    [
+      '-y',
+      '-i',
+      videoMp4,
+      '-i',
+      voicePath,
+      '-filter_complex',
+      `[1:a]${tempoFilter}aresample=48000,aformat=channel_layouts=stereo,adelay=180|180,volume=1.18,apad=whole_dur=${durationSec}[aout]`,
+      '-map',
+      '0:v:0',
+      '-map',
+      '[aout]',
+      '-c:v',
+      'copy',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '192k',
+      '-ar',
+      '48000',
+      '-ac',
+      '2',
+      '-shortest',
+      '-movflags',
+      '+faststart',
+      outMp4,
+    ],
+    { stdio: 'pipe' }
+  );
+}
+
+/**
+ * Layers ONE continuous, seamlessly crossfaded Lyria music bed across the entire stitched video
+ * (including the live demo clip) so the music never stops, dips, or restarts mid-video.
+ */
+function layerContinuousBgm(videoWithVoiceMp4: string, outMp4: string): void {
+  const bgmPath = path.join(AUDIO_DIR, 'lyria-bgm.wav');
+  if (!fs.existsSync(bgmPath)) {
+    fs.copyFileSync(videoWithVoiceMp4, outMp4);
+    return;
+  }
+
+  const totalDur = probeDurationSec(videoWithVoiceMp4);
+  const bgmDur = probeDurationSec(bgmPath);
+  // Trim the natural intro/outro fade of the ~32.8s Lyria clip so every loop stays full energy
+  const trimStart = Math.min(1.2, bgmDur * 0.05);
+  const trimEnd = Math.max(trimStart + 10, bgmDur - 2.5);
+  const segDur = trimEnd - trimStart;
+  const xfade = 2.0;
+  const effectiveStep = Math.max(5, segDur - xfade);
+  const loopsNeeded = Math.max(2, Math.ceil((totalDur + xfade) / effectiveStep) + 1);
+
+  // Build seamless crossfaded music chain: [b0][b1]acrossfade=d=2[m1];[m1][b2]acrossfade=d=2[m2]...
+  const splitLabels = Array.from({ length: loopsNeeded }, (_, i) => `[b${i}]`).join('');
+  const filters: string[] = [
+    `[1:a]atrim=start=${trimStart.toFixed(2)}:end=${trimEnd.toFixed(2)},asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,asplit=${loopsNeeded}${splitLabels}`,
+  ];
+
+  let prev = '[b0]';
+  for (let i = 1; i < loopsNeeded; i++) {
+    const outLabel = i === loopsNeeded - 1 ? '[bgm_long]' : `[m${i}]`;
+    filters.push(`${prev}[b${i}]acrossfade=d=${xfade}:c1=tri:c2=tri${outLabel}`);
+    prev = outLabel;
+  }
+
+  const fadeOutStart = Math.max(0, totalDur - 2.0);
+  filters.push(
+    `[bgm_long]atrim=0:${totalDur.toFixed(2)},asetpts=PTS-STARTPTS,volume=0.22,afade=t=in:st=0:d=0.8,afade=t=out:st=${fadeOutStart.toFixed(2)}:d=2.0[bgm]`,
+    `[0:a]aresample=48000,aformat=channel_layouts=stereo[voice]`,
+    `[voice][bgm]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[aout]`
+  );
+
+  execFileSync(
+    'ffmpeg',
+    [
+      '-y',
+      '-i',
+      videoWithVoiceMp4,
+      '-i',
+      bgmPath,
+      '-filter_complex',
+      filters.join(';'),
+      '-map',
+      '0:v:0',
+      '-map',
+      '[aout]',
+      '-c:v',
+      'copy',
+      '-c:a',
+      'aac',
+      '-b:a',
+      '192k',
+      '-ar',
+      '48000',
+      '-ac',
+      '2',
+      '-shortest',
+      '-movflags',
+      '+faststart',
+      outMp4,
+    ],
+    { stdio: 'pipe' }
+  );
 }
 
 function concatSegments(segmentPaths: string[], outMp4: string): void {
@@ -302,41 +490,59 @@ async function main(): Promise<void> {
 
   const codedScenes: SceneSpec[] = [
     scene1Hook,
+    scene1bDemoIntro,
     scene2bMathDrop,
     scene3Physics,
     scene4GeminiFlow,
+    scene4bUseCases,
     scene5Outro,
   ];
 
+  const voicedPaths = new Map<string, string>();
   for (const scene of codedScenes) {
-    const outPath = path.join(SEGMENTS_DIR, `${scene.id}.mp4`);
-    if (skipCoded && fs.existsSync(outPath)) {
-      console.log(`Reusing cached segment [${scene.id}]`);
-      continue;
+    const rawPath = path.join(SEGMENTS_DIR, `${scene.id}.mp4`);
+    const voicedPath = path.join(SEGMENTS_DIR, `${scene.id}-voiced.mp4`);
+    if (skipCoded && fs.existsSync(rawPath)) {
+      console.log(`Reusing cached video [${scene.id}]`);
+    } else {
+      await renderCodedScene(scene, rawPath);
     }
-    await renderCodedScene(scene, outPath);
+    muxSceneNarration(rawPath, scene.id, scene.durationSec, voicedPath);
+    voicedPaths.set(scene.id, voicedPath);
   }
 
   const userDemo = findDemoClip(cliDemoPath);
   const demoSegmentPath = path.join(SEGMENTS_DIR, '02-live-demo.mp4');
   if (userDemo) {
-    normalizeUserDemoClip(userDemo, demoSegmentPath);
+    if (skipCoded && fs.existsSync(demoSegmentPath)) {
+      console.log(`Reusing cached live demo composite [${demoSegmentPath}]`);
+    } else {
+      await compositeUserDemoClip(userDemo, demoSegmentPath);
+    }
   } else {
     console.log('No live demo clip found in video/input/ — rendering placeholder slot.');
-    await renderCodedScene(scene2LiveDemoPlaceholder, demoSegmentPath);
+    const rawPlaceholder = path.join(SEGMENTS_DIR, '02-demo-placeholder-raw.mp4');
+    if (!skipCoded || !fs.existsSync(rawPlaceholder)) {
+      await renderCodedScene(scene2LiveDemoPlaceholder, rawPlaceholder);
+    }
+    fs.copyFileSync(rawPlaceholder, demoSegmentPath);
   }
 
   const orderedSegments = [
-    path.join(SEGMENTS_DIR, `${scene1Hook.id}.mp4`),
+    voicedPaths.get(scene1Hook.id)!,
+    voicedPaths.get(scene1bDemoIntro.id)!,
     demoSegmentPath,
-    path.join(SEGMENTS_DIR, `${scene2bMathDrop.id}.mp4`),
-    path.join(SEGMENTS_DIR, `${scene3Physics.id}.mp4`),
-    path.join(SEGMENTS_DIR, `${scene4GeminiFlow.id}.mp4`),
-    path.join(SEGMENTS_DIR, `${scene5Outro.id}.mp4`),
+    voicedPaths.get(scene2bMathDrop.id)!,
+    voicedPaths.get(scene3Physics.id)!,
+    voicedPaths.get(scene4GeminiFlow.id)!,
+    voicedPaths.get(scene4bUseCases.id)!,
+    voicedPaths.get(scene5Outro.id)!,
   ];
 
-  console.log('\nStitching final MP4...');
-  concatSegments(orderedSegments, FINAL_MP4);
+  console.log('\nStitching segments + layering continuous crossfaded Lyria soundtrack...');
+  const stitchedNoBgm = path.join(SEGMENTS_DIR, 'stitched-voice-only.mp4');
+  concatSegments(orderedSegments, stitchedNoBgm);
+  layerContinuousBgm(stitchedNoBgm, FINAL_MP4);
 
   const totalDur = probeDurationSec(FINAL_MP4);
   const elapsed = ((performance.now() - startTime) / 1000).toFixed(1);

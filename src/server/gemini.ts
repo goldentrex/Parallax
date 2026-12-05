@@ -4,6 +4,11 @@ import type { ServerConfig } from './config.js';
 import type { NormalizedImage } from './imageNormalize.js';
 import { ensureWavBuffer, isRiffWave } from './wav.js';
 import { validateLandmarkPair } from '../shared/boxes.js';
+import {
+  DEFAULT_GUIDANCE_LANGUAGE,
+  getGuidanceLanguageInfo,
+  type GuidanceLanguage,
+} from '../shared/voiceCues.js';
 import type {
   CompareSuccessResponse,
   TtsSmokeResponse,
@@ -141,7 +146,8 @@ export interface GeminiService {
   ): Promise<CompareSuccessResponse>;
   runTtsSmokeCheck(): Promise<TtsSmokeResponse>;
   synthesizePhrase?(
-    phrase: string
+    phrase: string,
+    language?: GuidanceLanguage
   ): Promise<{ wavBuffer: Buffer; modelUsed: string }>;
 }
 
@@ -289,7 +295,7 @@ function isTransientRateOrServerError(err: unknown): boolean {
 async function withTransientRetry<T>(
   fn: () => Promise<T>,
   abortSignal: AbortSignal,
-  maxAttempts = 3
+  maxAttempts = 4
 ): Promise<T> {
   let lastErr: unknown;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -305,7 +311,8 @@ async function withTransientRetry<T>(
       ) {
         throw err;
       }
-      const delayMs = attempt * 900 + Math.floor(Math.random() * 350);
+      const baseMs = Math.min(4500, 900 * Math.pow(1.8, attempt - 1));
+      const delayMs = Math.round(baseMs + Math.random() * 400);
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(resolve, delayMs);
         abortSignal.addEventListener(
@@ -337,6 +344,7 @@ export function createGeminiService(config: ServerConfig): GeminiService {
     });
 
   async function callEnterpriseVision(
+    model: string,
     location: string,
     referenceBase64: string,
     trialBase64: string,
@@ -344,7 +352,7 @@ export function createGeminiService(config: ServerConfig): GeminiService {
   ): Promise<string> {
     const ai = createEnterpriseClient(location);
     const response = await ai.models.generateContent({
-      model: config.visionModel,
+      model,
       contents: [
         {
           role: 'user',
@@ -387,6 +395,84 @@ export function createGeminiService(config: ServerConfig): GeminiService {
     return text;
   }
 
+  function isModelFallbackableError(err: unknown): boolean {
+    if (isTransientRateOrServerError(err)) return true;
+    const status = (err as { status?: number })?.status;
+    if (status === 404) return true;
+    return /not found|not supported|does not have access/i.test(formatErr(err));
+  }
+
+  async function callDeveloperVision(
+    model: string,
+    refBase64: string,
+    trialBase64: string,
+    abortSignal: AbortSignal,
+    maxAttempts: number
+  ): Promise<string> {
+    const ai = createDeveloperClient();
+    const interaction = await withTransientRetry(
+      () =>
+        Promise.race([
+          ai.interactions.create({
+            model,
+            store: false,
+            system_instruction: SYSTEM_INSTRUCTION,
+            input: [
+              {
+                type: 'text',
+                text: 'IMAGE 1 — REFERENCE PHOTO (target framing locked by the user):',
+              },
+              {
+                type: 'image',
+                mime_type: 'image/jpeg',
+                data: refBase64,
+              },
+              {
+                type: 'text',
+                text: 'IMAGE 2 — TRIAL PHOTO (handoff attempt to compare against Image 1):',
+              },
+              {
+                type: 'image',
+                mime_type: 'image/jpeg',
+                data: trialBase64,
+              },
+              { type: 'text', text: USER_PROMPT },
+            ],
+            generation_config: {
+              temperature: 0.1,
+            },
+            response_format: {
+              type: 'text',
+              mime_type: 'application/json',
+              schema: LANDMARK_JSON_SCHEMA,
+            },
+          }),
+          new Promise<never>((_, reject) => {
+            abortSignal.addEventListener(
+              'abort',
+              () =>
+                reject(
+                  new GeminiTimeoutError(
+                    `Gemini comparison timed out after ${config.compareTimeoutMs}ms.`
+                  )
+                ),
+              { once: true }
+            );
+          }),
+        ]),
+      abortSignal,
+      maxAttempts
+    );
+
+    const text = interaction.output_text?.trim() ?? '';
+    if (!text) {
+      throw new GeminiUnusableResultError(
+        'Gemini returned an empty interaction output.'
+      );
+    }
+    return text;
+  }
+
   async function compareTwoPhotos(
     reference: NormalizedImage,
     trial: NormalizedImage
@@ -394,9 +480,14 @@ export function createGeminiService(config: ServerConfig): GeminiService {
     const refBase64 = reference.buffer.toString('base64');
     const trialBase64 = trial.buffer.toString('base64');
     const abortSignal = AbortSignal.timeout(config.compareTimeoutMs);
+    const candidateModels = Array.from(
+      new Set([config.visionModel, ...(config.visionFallbackModels ?? [])].filter(Boolean))
+    );
 
     try {
-      let rawText: string;
+      let rawText: string | null = null;
+      let modelUsed = config.visionModel;
+      let lastErr: unknown;
 
       if (config.backend === 'developer') {
         if (!config.apiKey) {
@@ -404,103 +495,113 @@ export function createGeminiService(config: ServerConfig): GeminiService {
             'GEMINI_BACKEND=developer is set, but GEMINI_API_KEY is missing.'
           );
         }
-        const ai = createDeveloperClient();
-        const interaction = await withTransientRetry(
-          () =>
-            Promise.race([
-              ai.interactions.create({
-                model: config.visionModel,
-                store: false,
-                system_instruction: SYSTEM_INSTRUCTION,
-                input: [
-                  {
-                    type: 'text',
-                    text: 'IMAGE 1 — REFERENCE PHOTO (target framing locked by the user):',
-                  },
-                  {
-                    type: 'image',
-                    mime_type: 'image/jpeg',
-                    data: refBase64,
-                  },
-                  {
-                    type: 'text',
-                    text: 'IMAGE 2 — TRIAL PHOTO (handoff attempt to compare against Image 1):',
-                  },
-                  {
-                    type: 'image',
-                    mime_type: 'image/jpeg',
-                    data: trialBase64,
-                  },
-                  { type: 'text', text: USER_PROMPT },
-                ],
-                generation_config: {
-                  temperature: 0.1,
-                },
-                response_format: {
-                  type: 'text',
-                  mime_type: 'application/json',
-                  schema: LANDMARK_JSON_SCHEMA,
-                },
-              }),
-              new Promise<never>((_, reject) => {
-                abortSignal.addEventListener(
-                  'abort',
-                  () =>
-                    reject(
-                      new GeminiTimeoutError(
-                        `Gemini comparison timed out after ${config.compareTimeoutMs}ms.`
-                      )
-                    ),
-                  { once: true }
-                );
-              }),
-            ]),
-          abortSignal
-        );
-
-        rawText = interaction.output_text?.trim() ?? '';
-        if (!rawText) {
-          throw new GeminiUnusableResultError(
-            'Gemini returned an empty interaction output.'
-          );
+        for (let i = 0; i < candidateModels.length; i++) {
+          const model = candidateModels[i];
+          const hasMoreFallbacks = i < candidateModels.length - 1;
+          try {
+            rawText = await callDeveloperVision(
+              model,
+              refBase64,
+              trialBase64,
+              abortSignal,
+              hasMoreFallbacks ? 2 : 3
+            );
+            modelUsed = model;
+            break;
+          } catch (err) {
+            lastErr = err;
+            if (
+              !hasMoreFallbacks ||
+              abortSignal.aborted ||
+              isAbortOrTimeout(err) ||
+              !isModelFallbackableError(err)
+            ) {
+              throw err;
+            }
+          }
         }
       } else {
-        try {
-          rawText = await withTransientRetry(
-            () =>
-              callEnterpriseVision(
-                config.gcpLocation,
-                refBase64,
-                trialBase64,
-                abortSignal
-              ),
-            abortSignal
-          );
-        } catch (primaryErr) {
-          const status = (primaryErr as { status?: number })?.status;
-          if (
-            (status === 404 || /not found|not supported in location/i.test(formatErr(primaryErr))) &&
-            config.gcpFallbackLocation &&
-            config.gcpFallbackLocation !== config.gcpLocation
-          ) {
+        for (let i = 0; i < candidateModels.length; i++) {
+          const model = candidateModels[i];
+          const hasMoreFallbacks = i < candidateModels.length - 1;
+          const attempts = hasMoreFallbacks ? 2 : 3;
+          try {
             rawText = await withTransientRetry(
               () =>
                 callEnterpriseVision(
-                  config.gcpFallbackLocation,
+                  model,
+                  config.gcpLocation,
                   refBase64,
                   trialBase64,
                   abortSignal
                 ),
-              abortSignal
+              abortSignal,
+              attempts
             );
-          } else {
-            throw primaryErr;
+            modelUsed = model;
+            break;
+          } catch (primaryErr) {
+            lastErr = primaryErr;
+            const status = (primaryErr as { status?: number })?.status;
+            const isLocationMissing =
+              status === 404 ||
+              /not found|not supported in location/i.test(formatErr(primaryErr));
+            const canFailoverLocation =
+              isLocationMissing &&
+              Boolean(config.gcpFallbackLocation) &&
+              config.gcpFallbackLocation !== config.gcpLocation &&
+              !abortSignal.aborted;
+
+            if (canFailoverLocation) {
+              try {
+                rawText = await withTransientRetry(
+                  () =>
+                    callEnterpriseVision(
+                      model,
+                      config.gcpFallbackLocation,
+                      refBase64,
+                      trialBase64,
+                      abortSignal
+                    ),
+                  abortSignal,
+                  attempts
+                );
+                modelUsed = model;
+                break;
+              } catch (fallbackLocErr) {
+                lastErr = fallbackLocErr;
+                if (
+                  !hasMoreFallbacks ||
+                  abortSignal.aborted ||
+                  isAbortOrTimeout(fallbackLocErr) ||
+                  !isModelFallbackableError(fallbackLocErr)
+                ) {
+                  throw fallbackLocErr;
+                }
+                continue;
+              }
+            }
+
+            if (
+              !hasMoreFallbacks ||
+              abortSignal.aborted ||
+              isAbortOrTimeout(primaryErr) ||
+              !isModelFallbackableError(primaryErr)
+            ) {
+              throw primaryErr;
+            }
           }
         }
       }
 
+      if (rawText === null) {
+        throw lastErr instanceof Error
+          ? lastErr
+          : new Error('All configured Gemini vision models failed.');
+      }
+
       return parseAndValidateLandmarkJson(rawText, {
-        model: config.visionModel,
+        model: modelUsed,
         backend: config.backend,
         referenceImage: { width: reference.width, height: reference.height },
         trialImage: { width: trial.width, height: trial.height },
@@ -519,9 +620,11 @@ export function createGeminiService(config: ServerConfig): GeminiService {
 
   async function synthesizeSingleUtterance(
     model: string,
-    phrase: string
+    phrase: string,
+    language: GuidanceLanguage = DEFAULT_GUIDANCE_LANGUAGE
   ): Promise<{ wavBuffer: Buffer; mimeType: string }> {
     const abortSignal = AbortSignal.timeout(config.ttsTimeoutMs);
+    const langInfo = getGuidanceLanguageInfo(language);
 
     if (config.backend === 'developer') {
       if (!config.apiKey) {
@@ -546,7 +649,7 @@ export function createGeminiService(config: ServerConfig): GeminiService {
                       annotations: [
                         {
                           type: 'speech_metadata',
-                          style: 'calm, clear, and helpful',
+                          style: langInfo.ttsStyle,
                         },
                       ],
                     },
@@ -742,12 +845,14 @@ export function createGeminiService(config: ServerConfig): GeminiService {
   }
 
   async function synthesizePhrase(
-    phrase: string
+    phrase: string,
+    language: GuidanceLanguage = DEFAULT_GUIDANCE_LANGUAGE
   ): Promise<{ wavBuffer: Buffer; modelUsed: string }> {
     try {
       const { wavBuffer } = await synthesizeSingleUtterance(
         config.ttsModel,
-        phrase
+        phrase,
+        language
       );
       return { wavBuffer, modelUsed: config.ttsModel };
     } catch (primaryErr) {
@@ -757,7 +862,8 @@ export function createGeminiService(config: ServerConfig): GeminiService {
       ) {
         const { wavBuffer } = await synthesizeSingleUtterance(
           config.ttsFallbackModel,
-          phrase
+          phrase,
+          language
         );
         return { wavBuffer, modelUsed: config.ttsFallbackModel };
       }

@@ -13,7 +13,7 @@ export interface WipeCompareProps {
   sFar?: number | null;
   showAnchors: boolean;
   onToggleAnchors: () => void;
-  onSaveTrial: () => void;
+  onSaveTrial?: () => void;
 }
 
 function safeBox(box: NormalizedBox | undefined | null): NormalizedBox | null {
@@ -36,7 +36,6 @@ export const WipeCompare: React.FC<WipeCompareProps> = ({
   sFar,
   showAnchors,
   onToggleAnchors,
-  onSaveTrial,
 }) => {
   const sliderId = useId();
   const [splitPct, setSplitPct] = useState(50);
@@ -139,13 +138,6 @@ export const WipeCompare: React.FC<WipeCompareProps> = ({
               {showAnchors ? 'Anchors On' : 'Anchors Off'}
             </button>
           )}
-          <button
-            type="button"
-            className="chip-btn chip-btn--primary"
-            onClick={onSaveTrial}
-          >
-            Save Photo
-          </button>
         </div>
       </div>
 

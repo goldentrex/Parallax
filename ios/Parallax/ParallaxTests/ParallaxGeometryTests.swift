@@ -126,4 +126,55 @@ final class ParallaxGeometryTests: XCTestCase {
         XCTAssertEqual(delta.rightMeters, 0.30, accuracy: 0.001)
         XCTAssertEqual(delta.cue.direction, .stepRight)
     }
+
+    func testLocalizedGuidanceForAllFourLanguages() {
+        let near = LandmarkCorrespondence(
+            label: "lamp",
+            referenceBox: NormalizedBox(ymin: 500, xmin: 200, ymax: 700, xmax: 350),
+            trialBox: NormalizedBox(ymin: 502, xmin: 199, ymax: 703, xmax: 351)
+        )
+        let far = LandmarkCorrespondence(
+            label: "doorway",
+            referenceBox: NormalizedBox(ymin: 150, xmin: 500, ymax: 450, xmax: 700),
+            trialBox: NormalizedBox(ymin: 149, xmin: 502, ymax: 451, xmax: 701)
+        )
+
+        let en = ParallaxGeometry.analyze(near: near, far: far, language: .americanEnglish)
+        let zh = ParallaxGeometry.analyze(near: near, far: far, language: .chinese)
+        let fr = ParallaxGeometry.analyze(near: near, far: far, language: .french)
+        let sg = ParallaxGeometry.analyze(near: near, far: far, language: .singlish)
+
+        XCTAssertEqual(en?.cue.headline, "Hold there — framing matches!")
+        XCTAssertTrue(zh?.cue.headline.contains("保持不动") ?? false)
+        XCTAssertTrue(fr?.cue.headline.contains("Ne bougez plus") ?? false)
+        XCTAssertTrue(sg?.cue.headline.contains("Steady lah") ?? false)
+
+        // Verify ARKit live cues also localize
+        let refView = matrix_identity_float4x4
+        var curView = matrix_identity_float4x4
+        curView.columns.3 = SIMD4<Float>(0, 0, -0.40, 1)
+
+        let arZh = ParallaxGeometry.arPoseDelta(
+            referenceWorldPosition: SIMD3<Float>(0, 0, 0),
+            referencePortraitViewMatrix: refView,
+            currentPortraitViewMatrix: curView,
+            language: .chinese
+        )
+        let arFr = ParallaxGeometry.arPoseDelta(
+            referenceWorldPosition: SIMD3<Float>(0, 0, 0),
+            referencePortraitViewMatrix: refView,
+            currentPortraitViewMatrix: curView,
+            language: .french
+        )
+        let arSg = ParallaxGeometry.arPoseDelta(
+            referenceWorldPosition: SIMD3<Float>(0, 0, 0),
+            referencePortraitViewMatrix: refView,
+            currentPortraitViewMatrix: curView,
+            language: .singlish
+        )
+
+        XCTAssertTrue(arZh.cue.headline.contains("往前走"))
+        XCTAssertTrue(arFr.cue.headline.contains("Avancez"))
+        XCTAssertTrue(arSg.cue.headline.contains("lah"))
+    }
 }

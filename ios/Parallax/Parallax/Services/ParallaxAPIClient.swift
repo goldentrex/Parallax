@@ -132,7 +132,11 @@ final class ParallaxAPIClient: Sendable {
         }
     }
 
-    func fetchVoiceCue(baseURLString: String, cueId: String) async throws -> Data {
+    func fetchVoiceCue(
+        baseURLString: String,
+        cueId: String,
+        language: GuidanceLanguage = .americanEnglish
+    ) async throws -> Data {
         guard let url = buildURL(base: baseURLString, path: "/api/voice/cue") else {
             throw ParallaxAPIError.invalidBaseURL
         }
@@ -141,7 +145,9 @@ final class ParallaxAPIClient: Sendable {
         request.httpMethod = "POST"
         request.timeoutInterval = 12
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["cueId": cueId])
+        request.httpBody = try JSONSerialization.data(
+            withJSONObject: ["cueId": cueId, "language": language.rawValue]
+        )
 
         do {
             let (data, response) = try await session.data(for: request)

@@ -57,6 +57,40 @@ struct HealthResponse: Codable, Equatable, Sendable {
     let ttsModel: String?
 }
 
+// MARK: - Guidance Language
+
+enum GuidanceLanguage: String, CaseIterable, Identifiable, Codable, Sendable {
+    case americanEnglish = "en-US"
+    case chinese = "zh-CN"
+    case french = "fr-FR"
+    case singlish = "en-SG"
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .americanEnglish: return "English (US)"
+        case .chinese: return "中文"
+        case .french: return "Français"
+        case .singlish: return "Singlish"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .americanEnglish: return "US"
+        case .chinese: return "中文"
+        case .french: return "FR"
+        case .singlish: return "SG"
+        }
+    }
+
+    /// BCP-47 tag used by on-device AVSpeechSynthesizer fallback.
+    var avSpeechLanguageCode: String {
+        rawValue
+    }
+}
+
 // MARK: - App State Models
 
 enum HandoffStage: Equatable {

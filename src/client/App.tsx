@@ -8,6 +8,14 @@ import type {
 import { evaluateQualitativeGeometry } from '../shared/geometry';
 import type { CalibratedAxialResult } from '../shared/calibration';
 import {
+  DEFAULT_GUIDANCE_LANGUAGE,
+  GUIDANCE_LANGUAGES,
+  getLocalizedCalibratedHeadline,
+  getLocalizedGuidanceCopy,
+  isSupportedGuidanceLanguage,
+  type GuidanceLanguage,
+} from '../shared/voiceCues';
+import {
   preparePhotoForComparison,
   type PreparedPhoto,
 } from './lib/normalizeUpload';
@@ -27,6 +35,8 @@ import { CalibratedPanel } from './components/CalibratedPanel';
 import { AnchorEditorModal } from './components/AnchorEditorModal';
 import { TechnicalView } from './components/TechnicalView';
 import { SamplePreviewStrip } from './components/SamplePreviewStrip';
+import { LiveTalkbackBar } from './components/LiveTalkbackBar';
+import { PoseMatchCard } from './components/PoseMatchCard';
 
 type FlowStep = 'start' | 'handoff' | 'live-lock' | 'live-trial' | 'result';
 type CompareStatus = 'idle' | 'comparing' | 'done' | 'error';
@@ -61,7 +71,22 @@ function downloadOriginalPhoto(photo: PreparedPhoto) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+const GUIDANCE_LANG_STORAGE_KEY = 'parallax.guidanceLanguage';
+
+function loadInitialLanguage(): GuidanceLanguage {
+  try {
+    const saved = window.localStorage.getItem(GUIDANCE_LANG_STORAGE_KEY);
+    if (isSupportedGuidanceLanguage(saved)) return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_GUIDANCE_LANGUAGE;
+}
+
 export const App: React.FC = () => {
+  const [guidanceLanguage, setGuidanceLanguage] = useState<GuidanceLanguage>(
+    loadInitialLanguage
+  );
   const [step, setStep] = useState<FlowStep>('start');
   const [referencePhoto, setReferencePhoto] = useState<PreparedPhoto | null>(null);
   const [attempts, setAttempts] = useState<TrialAttempt[]>([]);
@@ -83,17 +108,18 @@ export const App: React.FC = () => {
   const [calibratedOverride, setCalibratedOverride] =
     useState<CalibratedAxialResult | null>(null);
 
-  const [voiceState, setVoiceState] = useState<VoicePlayerState>({
+  const [voiceState, setVoiceState] = useState<VoicePlayerState>(() => ({
     enabled: false,
     muted: false,
     volume: 1.0,
+    language: loadInitialLanguage(),
     status: 'idle',
     lastCueId: null,
     lastPhrase: null,
     lastModel: null,
     lastLatencyMs: null,
     errorMessage: null,
-  });
+  }));
 
   const abortRef = useRef<AbortController | null>(null);
   const voicePlayerRef = useRef<ReturnType<typeof createVoiceCuePlayer> | null>(null);
@@ -104,16 +130,32 @@ export const App: React.FC = () => {
   const trialUploadInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    const player = createVoiceCuePlayer({ onStateChange: setVoiceState });
+    const player = createVoiceCuePlayer({
+      initialLanguage: guidanceLanguage,
+      onStateChange: setVoiceState,
+    });
     voicePlayerRef.current = player;
     return () => {
       abortRef.current?.abort();
       player.cancelForNewShot(true);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const handleLanguageChange = (nextLang: GuidanceLanguage) => {
+    setGuidanceLanguage(nextLang);
+    try {
+      window.localStorage.setItem(GUIDANCE_LANG_STORAGE_KEY, nextLang);
+    } catch {
+      // ignore storage errors
+    }
+    voicePlayerRef.current?.setLanguage(nextLang);
+  };
+
+  const isAnalyzing = status === 'comparing' || loadingSample;
+
   useEffect(() => {
-    if (status !== 'comparing') {
+    if (!isAnalyzing) {
       setCompareElapsedMs(0);
       return;
     }
@@ -123,7 +165,7 @@ export const App: React.FC = () => {
       setCompareElapsedMs(performance.now() - startedAt);
     }, 200);
     return () => window.clearInterval(id);
-  }, [status]);
+  }, [isAnalyzing]);
 
   useEffect(() => {
     if (step !== 'result' || anchorEditorOpen) return;
@@ -267,17 +309,24 @@ export const App: React.FC = () => {
     scenarioOverride?: 'stepped-back' | 'too-close' | 'aligned'
   ) => {
     const scenario = scenarioOverride ?? sampleScenario;
+    abortRef.current?.abort();
+    const sampleController = new AbortController();
+    abortRef.current = sampleController;
+
     setErrorMessage(null);
     setLoadingSample(true);
     voicePlayerRef.current?.cancelForNewShot(true);
     try {
-      const infoRes = await fetch(`/api/sample?scenario=${encodeURIComponent(scenario)}`);
+      const infoRes = await fetch(
+        `/api/sample?scenario=${encodeURIComponent(scenario)}`,
+        { signal: sampleController.signal }
+      );
       if (!infoRes.ok) throw new Error('Could not load sample metadata.');
       const info = (await infoRes.json()) as SamplePairInfo;
 
       const [refRes, trialRes] = await Promise.all([
-        fetch(info.referenceUrl),
-        fetch(info.trialUrl),
+        fetch(info.referenceUrl, { signal: sampleController.signal }),
+        fetch(info.trialUrl, { signal: sampleController.signal }),
       ]);
       if (!refRes.ok || !trialRes.ok) {
         throw new Error('Could not download sample images.');
@@ -299,6 +348,10 @@ export const App: React.FC = () => {
         preparePhotoForComparison(trialFile),
       ]);
 
+      if (sampleController.signal.aborted) {
+        return;
+      }
+
       setReferencePhoto(refPrepared);
       setAttempts([]);
       setActiveAttemptIdx(0);
@@ -311,6 +364,10 @@ export const App: React.FC = () => {
             : 'Sample · Stepped back';
       await analyzePair(refPrepared, trialPrepared, scenarioLabel);
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setStatus('idle');
+        return;
+      }
       setStatus('error');
       setErrorMessage(
         err instanceof Error ? err.message : 'Could not run sample comparison.'
@@ -323,6 +380,7 @@ export const App: React.FC = () => {
   const handleResetReference = () => {
     abortRef.current?.abort();
     voicePlayerRef.current?.cancelForNewShot(true);
+    setLoadingSample(false);
     setReferencePhoto(null);
     setAttempts([]);
     setActiveAttemptIdx(0);
@@ -374,6 +432,7 @@ export const App: React.FC = () => {
   const handleCancelCompare = () => {
     abortRef.current?.abort();
     voicePlayerRef.current?.cancelForNewShot(false);
+    setLoadingSample(false);
     setStatus('idle');
   };
 
@@ -466,12 +525,9 @@ export const App: React.FC = () => {
         <div className="nav-bar-inner">
           <div className="brand-lockup">
             <span className="brand-icon" aria-hidden="true">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M4 8V6a2 2 0 0 1 2-2h2" />
-                <path d="M4 16v2a2 2 0 0 0 2 2h2" />
-                <path d="M16 4h2a2 2 0 0 1 2 2v2" />
-                <path d="M16 20h2a2 2 0 0 0 2-2v-2" />
-                <circle cx="12" cy="12" r="3" />
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="12" r="11.5" fill="#06b6d4" fillOpacity="0.18" />
+                <circle cx="12" cy="12" r="6.9" fill="#06b6d4" />
               </svg>
             </span>
             <h1 className="brand-title">Parallax</h1>
@@ -492,6 +548,21 @@ export const App: React.FC = () => {
           </div>
 
           <div className="nav-actions">
+            <select
+              className="lang-select lang-select--nav"
+              value={guidanceLanguage}
+              onChange={(e) =>
+                handleLanguageChange(e.target.value as GuidanceLanguage)
+              }
+              aria-label="Guidance language"
+              title="Guidance language"
+            >
+              {GUIDANCE_LANGUAGES.map((lang) => (
+                <option key={lang.code} value={lang.code}>
+                  {lang.nativeLabel}
+                </option>
+              ))}
+            </select>
             {referencePhoto && (
               <button
                 type="button"
@@ -507,16 +578,18 @@ export const App: React.FC = () => {
 
       <main className="main-content">
         {/* Global analyzing indicator */}
-        {status === 'comparing' && (
+        {isAnalyzing && (
           <div className="status-banner status-banner--analyzing" role="status">
             <div className="analyzing-row">
               <span className="apple-spinner" aria-hidden="true" />
               <span>
-                {compareElapsedMs < 1400
-                  ? 'Normalizing photos…'
-                  : compareElapsedMs < 6500
-                    ? 'Matching depth anchors with Gemini…'
-                    : 'Solving framing geometry…'}
+                {loadingSample && status !== 'comparing'
+                  ? 'Loading example photos…'
+                  : compareElapsedMs < 1400
+                    ? 'Normalizing photos…'
+                    : compareElapsedMs < 6500
+                      ? 'Matching depth anchors with Gemini…'
+                      : 'Solving framing geometry…'}
               </span>
               <span className="analyzing-elapsed">
                 {(compareElapsedMs / 1000).toFixed(1)}s
@@ -561,7 +634,7 @@ export const App: React.FC = () => {
         )}
 
         {/* STEP 1: iOS CAMERA-FIRST VIEWFINDER STAGE (mirrors RootHandoffView.swift) */}
-        {step === 'start' && (
+        {step === 'start' && !isAnalyzing && (
           <section className="ios-stage-shell">
             <div
               className="ios-viewfinder-card"
@@ -676,7 +749,7 @@ export const App: React.FC = () => {
             {/* Visual-first real photo demo pair with on-image optical overlays */}
             <SamplePreviewStrip
               scenario={sampleScenario}
-              disabled={loadingSample || status === 'comparing'}
+              disabled={isAnalyzing}
               loading={loadingSample}
               onSelectScenario={setSampleScenario}
               onRunSample={(id) => void handleTrySample(id)}
@@ -741,6 +814,7 @@ export const App: React.FC = () => {
                   voicePlayerRef.current?.setMuted(!voiceState.muted)
                 }
                 onVolumeChange={(v) => voicePlayerRef.current?.setVolume(v)}
+                onLanguageChange={handleLanguageChange}
                 onReplay={() => void voicePlayerRef.current?.replayLastCue()}
               />
             </div>
@@ -784,7 +858,15 @@ export const App: React.FC = () => {
             lastAnalyzedTrialPhoto={activeAttempt?.photo ?? null}
             nearLandmark={latestResult?.nearLandmark}
             farLandmark={latestResult?.farLandmark}
-            lastCueHeadline={latestResult?.guidance?.headline ?? null}
+            lastCueHeadline={
+              latestResult?.guidance
+                ? getLocalizedGuidanceCopy(
+                    latestResult.guidance.cueId,
+                    guidanceLanguage
+                  ).headline
+                : null
+            }
+            guidanceLanguage={guidanceLanguage}
             isAnalyzing={status === 'comparing'}
             onCaptureForCheck={(still) => {
               const prepared = capturedStillToPrepared(still, 'live-check.jpg');
@@ -795,7 +877,7 @@ export const App: React.FC = () => {
               downloadOriginalPhoto(prepared);
             }}
             onStableVoiceCue={(cueId) => {
-              void voicePlayerRef.current?.speakCue(cueId);
+              void voicePlayerRef.current?.queueCue(cueId);
             }}
             onTrackingLost={() => {
               voicePlayerRef.current?.cancelForNewShot(false);
@@ -940,22 +1022,35 @@ export const App: React.FC = () => {
                       />
                       <h2 className="cue-headline">
                         {calibratedOverride?.stable && !calibratedOverride.fallbackToQualitative
-                          ? calibratedOverride.headline
-                          : activeResult.guidance.headline}
+                          ? getLocalizedCalibratedHeadline(
+                              calibratedOverride,
+                              guidanceLanguage
+                            )
+                          : getLocalizedGuidanceCopy(
+                              activeResult.guidance.cueId,
+                              guidanceLanguage
+                            ).headline}
                       </h2>
                       {activeResult.guidance.manuallyConfirmed && (
                         <span className="model-chip model-chip--confirmed">✓ Verified</span>
                       )}
                     </div>
-                    {(calibratedOverride?.stable && !calibratedOverride.fallbackToQualitative
-                      ? activeResult.guidance.headline
-                      : activeResult.guidance.followUp) && (
-                      <p className="cue-followup">
-                        {calibratedOverride?.stable && !calibratedOverride.fallbackToQualitative
-                          ? activeResult.guidance.headline
-                          : activeResult.guidance.followUp}
-                      </p>
-                    )}
+                    {(() => {
+                      const localizedCue = getLocalizedGuidanceCopy(
+                        activeResult.guidance.cueId,
+                        guidanceLanguage
+                      );
+                      const followUpText =
+                        calibratedOverride?.stable && !calibratedOverride.fallbackToQualitative
+                          ? localizedCue.headline
+                          : localizedCue.followUp ??
+                            (guidanceLanguage === 'en-US'
+                              ? activeResult.guidance.followUp
+                              : undefined);
+                      return followUpText ? (
+                        <p className="cue-followup">{followUpText}</p>
+                      ) : null;
+                    })()}
                   </div>
 
                   <div className="cue-dock-pills">
@@ -995,7 +1090,34 @@ export const App: React.FC = () => {
                     voicePlayerRef.current?.setMuted(!voiceState.muted)
                   }
                   onVolumeChange={(v) => voicePlayerRef.current?.setVolume(v)}
+                  onLanguageChange={handleLanguageChange}
                   onReplay={() => void voicePlayerRef.current?.replayLastCue()}
+                />
+
+                <LiveTalkbackBar
+                  context={{
+                    cueId: activeResult.guidance.cueId,
+                    headline: activeResult.guidance.headline,
+                    followUp: activeResult.guidance.followUp,
+                    why: activeResult.guidance.why,
+                    nearLabel: activeResult.nearLandmark?.label ?? null,
+                    farLabel: activeResult.farLandmark?.label ?? null,
+                    sNear: activeResult.guidance.measurements.sNear,
+                    sFar: activeResult.guidance.measurements.sFar,
+                    parallaxRatio:
+                      activeResult.guidance.measurements.parallaxRatio,
+                    calibratedHeadline:
+                      calibratedOverride?.stable &&
+                      !calibratedOverride.fallbackToQualitative
+                        ? calibratedOverride.headline
+                        : null,
+                  }}
+                  contextKey={`${activeAttempt.id}-${activeResult.guidance.cueId}-${activeResult.guidance.manuallyConfirmed ? 'm' : 'a'}`}
+                  muted={voiceState.muted}
+                  volume={voiceState.volume}
+                  onStopOtherAudio={() =>
+                    voicePlayerRef.current?.cancelForNewShot(false)
+                  }
                 />
 
                 <div className="result-primary-actions">
@@ -1098,6 +1220,15 @@ export const App: React.FC = () => {
                 nearLandmark={activeResult?.nearLandmark ?? null}
                 farLandmark={activeResult?.farLandmark ?? null}
                 onCalibratedResultChange={setCalibratedOverride}
+              />
+
+              <PoseMatchCard
+                referenceUrl={referencePhoto.previewUrl}
+                trialUrl={activeAttempt.photo.previewUrl}
+                referenceImage={activeResult?.referenceImage ?? null}
+                trialImage={activeResult?.trialImage ?? null}
+                cameraCueId={activeResult?.guidance?.cueId ?? null}
+                onSkipPose={() => downloadOriginalPhoto(activeAttempt.photo)}
               />
             </div>
 

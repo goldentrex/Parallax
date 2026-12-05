@@ -1,4 +1,8 @@
 import React from 'react';
+import {
+  GUIDANCE_LANGUAGES,
+  type GuidanceLanguage,
+} from '../../shared/voiceCues';
 import type { VoicePlayerState } from '../lib/voicePlayer';
 
 interface VoiceControlsProps {
@@ -6,6 +10,7 @@ interface VoiceControlsProps {
   onToggleEnabled: () => void;
   onToggleMuted: () => void;
   onVolumeChange: (volume: number) => void;
+  onLanguageChange: (language: GuidanceLanguage) => void;
   onReplay: () => void;
 }
 
@@ -14,6 +19,7 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
   onToggleEnabled,
   onToggleMuted,
   onVolumeChange,
+  onLanguageChange,
   onReplay,
 }) => {
   const canReplay = Boolean(state.lastCueId);
@@ -68,44 +74,61 @@ export const VoiceControls: React.FC<VoiceControlsProps> = ({
           </button>
         </div>
 
-        {state.enabled && (
-          <div className="voice-controls-inline">
-            <button
-              type="button"
-              className={`chip-btn ${needsTap ? 'chip-btn--primary' : ''}`}
-              onClick={onReplay}
-              disabled={!canReplay || state.status === 'loading'}
-            >
-              {needsTap
-                ? 'Play Cue'
-                : state.status === 'loading'
-                  ? 'Synthesizing…'
-                  : 'Replay'}
-            </button>
+        <div className="voice-controls-inline">
+          <select
+            className="lang-select"
+            value={state.language}
+            onChange={(e) =>
+              onLanguageChange(e.target.value as GuidanceLanguage)
+            }
+            aria-label="Guidance language"
+          >
+            {GUIDANCE_LANGUAGES.map((lang) => (
+              <option key={lang.code} value={lang.code}>
+                {lang.nativeLabel}
+              </option>
+            ))}
+          </select>
 
-            <button
-              type="button"
-              className="chip-btn"
-              onClick={onToggleMuted}
-              aria-pressed={state.muted}
-            >
-              {state.muted ? 'Unmute' : 'Mute'}
-            </button>
+          {state.enabled && (
+            <>
+              <button
+                type="button"
+                className={`chip-btn ${needsTap ? 'chip-btn--primary' : ''}`}
+                onClick={onReplay}
+                disabled={!canReplay || state.status === 'loading'}
+              >
+                {needsTap
+                  ? 'Play Cue'
+                  : state.status === 'loading'
+                    ? 'Synthesizing…'
+                    : 'Replay'}
+              </button>
 
-            <label className="voice-volume-label">
-              <span>Vol</span>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                value={Math.round(state.volume * 100)}
-                onChange={(e) => onVolumeChange(Number(e.target.value) / 100)}
-                className="range-input range-input--compact"
-                aria-label="Voice cue volume"
-              />
-            </label>
-          </div>
-        )}
+              <button
+                type="button"
+                className="chip-btn"
+                onClick={onToggleMuted}
+                aria-pressed={state.muted}
+              >
+                {state.muted ? 'Unmute' : 'Mute'}
+              </button>
+
+              <label className="voice-volume-label">
+                <span>Vol</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(state.volume * 100)}
+                  onChange={(e) => onVolumeChange(Number(e.target.value) / 100)}
+                  className="range-input range-input--compact"
+                  aria-label="Voice cue volume"
+                />
+              </label>
+            </>
+          )}
+        </div>
       </div>
 
       {state.enabled && (state.lastModel || state.errorMessage || state.status === 'playing') && (

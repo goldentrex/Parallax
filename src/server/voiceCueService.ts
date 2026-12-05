@@ -1,7 +1,10 @@
 import type { GuidanceCueId } from '../shared/geometry.js';
 import {
+  DEFAULT_GUIDANCE_LANGUAGE,
   getPhraseForCueId,
   isApprovedGuidanceCueId,
+  isSupportedGuidanceLanguage,
+  type GuidanceLanguage,
 } from '../shared/voiceCues.js';
 
 export interface SynthesizePhraseResult {
@@ -9,10 +12,14 @@ export interface SynthesizePhraseResult {
   modelUsed: string;
 }
 
-export type PhraseSynthesizer = (phrase: string) => Promise<SynthesizePhraseResult>;
+export type PhraseSynthesizer = (
+  phrase: string,
+  language?: GuidanceLanguage
+) => Promise<SynthesizePhraseResult>;
 
 export interface CachedVoiceCueResult {
   cueId: GuidanceCueId;
+  language: GuidanceLanguage;
   phrase: string;
   wavBuffer: Buffer;
   modelUsed: string;
@@ -37,25 +44,45 @@ export class InvalidCueIdError extends Error {
   }
 }
 
+export class InvalidLanguageError extends Error {
+  constructor(language: unknown) {
+    super(`Unsupported guidance language: ${String(language)}`);
+    this.name = 'InvalidLanguageError';
+  }
+}
+
 export class VoiceCueService {
-  private readonly cache = new Map<GuidanceCueId, { wavBuffer: Buffer; modelUsed: string }>();
-  private readonly inflight = new Map<GuidanceCueId, Promise<{ wavBuffer: Buffer; modelUsed: string }>>();
+  private readonly cache = new Map<string, { wavBuffer: Buffer; modelUsed: string }>();
+  private readonly inflight = new Map<string, Promise<{ wavBuffer: Buffer; modelUsed: string }>>();
 
   constructor(private readonly synthesizePhrase: PhraseSynthesizer) {}
 
-  async getCueAudio(rawCueId: unknown): Promise<CachedVoiceCueResult> {
+  async getCueAudio(
+    rawCueId: unknown,
+    rawLanguage?: unknown
+  ): Promise<CachedVoiceCueResult> {
     if (!isApprovedGuidanceCueId(rawCueId)) {
       throw new InvalidCueIdError(rawCueId);
     }
 
+    let language: GuidanceLanguage = DEFAULT_GUIDANCE_LANGUAGE;
+    if (rawLanguage !== undefined && rawLanguage !== null && rawLanguage !== '') {
+      if (!isSupportedGuidanceLanguage(rawLanguage)) {
+        throw new InvalidLanguageError(rawLanguage);
+      }
+      language = rawLanguage;
+    }
+
     const cueId: GuidanceCueId = rawCueId;
-    const phrase = getPhraseForCueId(cueId);
+    const cacheKey = `${language}:${cueId}`;
+    const phrase = getPhraseForCueId(cueId, language);
     const start = performance.now();
 
-    const cached = this.cache.get(cueId);
+    const cached = this.cache.get(cacheKey);
     if (cached) {
       return {
         cueId,
+        language,
         phrase,
         wavBuffer: cached.wavBuffer,
         modelUsed: cached.modelUsed,
@@ -64,11 +91,11 @@ export class VoiceCueService {
       };
     }
 
-    let pending = this.inflight.get(cueId);
+    let pending = this.inflight.get(cacheKey);
     if (!pending) {
       pending = (async () => {
         try {
-          const synthesized = await this.synthesizePhrase(phrase);
+          const synthesized = await this.synthesizePhrase(phrase, language);
           if (!isValidRiffWave(synthesized.wavBuffer)) {
             throw new Error('Synthesized TTS output was not a valid RIFF/WAVE buffer.');
           }
@@ -77,19 +104,20 @@ export class VoiceCueService {
               `Synthesized TTS audio exceeded max bound (${synthesized.wavBuffer.byteLength} bytes).`
             );
           }
-          this.cache.set(cueId, synthesized);
+          this.cache.set(cacheKey, synthesized);
           return synthesized;
         } finally {
-          this.inflight.delete(cueId);
+          this.inflight.delete(cacheKey);
         }
       })();
 
-      this.inflight.set(cueId, pending);
+      this.inflight.set(cacheKey, pending);
     }
 
     const resolved = await pending;
     return {
       cueId,
+      language,
       phrase,
       wavBuffer: resolved.wavBuffer,
       modelUsed: resolved.modelUsed,

@@ -133,6 +133,26 @@ struct GuidanceOverlayView: View {
             .buttonStyle(ApplePressButtonStyle())
             .accessibilityLabel("Toggle grid")
 
+            Menu {
+                ForEach(GuidanceLanguage.allCases) { lang in
+                    Button {
+                        viewModel.guidanceLanguage = lang
+                    } label: {
+                        if viewModel.guidanceLanguage == lang {
+                            Label(lang.displayName, systemImage: "checkmark")
+                        } else {
+                            Text(lang.displayName)
+                        }
+                    }
+                }
+            } label: {
+                Text(viewModel.guidanceLanguage.shortLabel)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(AppTheme.textPrimary)
+                    .appleGlassCircle(size: 38)
+            }
+            .accessibilityLabel("Guidance language: \(viewModel.guidanceLanguage.displayName)")
+
             Button {
                 viewModel.voiceManager.isEnabled.toggle()
             } label: {

@@ -102,8 +102,16 @@ struct SettingsSheetView: View {
                 Section {
                     Toggle("Spoken voice cues", isOn: $viewModel.voiceManager.isEnabled)
                         .tint(AppTheme.success)
+
+                    Picker("Guidance Language", selection: $viewModel.guidanceLanguage) {
+                        ForEach(GuidanceLanguage.allCases) { lang in
+                            Text(lang.displayName).tag(lang)
+                        }
+                    }
                 } header: {
-                    Text("Audio Guidance")
+                    Text("Audio & Language Guidance")
+                } footer: {
+                    Text("Applies to on-screen cues and spoken voice guidance (American English, Chinese, French, and Singlish).")
                 }
             }
             .navigationTitle("Settings")
