@@ -85,7 +85,15 @@ export const PhotoStage: React.FC<PhotoStageProps> = ({
         {photo ? (
           <div
             className="aspect-stage"
-            style={{ aspectRatio: `${photo.width} / ${photo.height}` }}
+            style={
+              {
+                aspectRatio: `${photo.width > 0 ? photo.width : 4} / ${photo.height > 0 ? photo.height : 3}`,
+                '--stage-aspect': String(
+                  (photo.width > 0 ? photo.width : 4) /
+                    (photo.height > 0 ? photo.height : 3)
+                ),
+              } as React.CSSProperties
+            }
           >
             <img
               src={photo.previewUrl}
@@ -105,11 +113,11 @@ export const PhotoStage: React.FC<PhotoStageProps> = ({
                   const width = xmax - xmin;
                   const height = ymax - ymin;
                   const strokeColor =
-                    item.role === 'near' ? '#22d3ee' : '#fbbf24';
+                    item.role === 'near' ? '#5AC8FA' : '#FFD60A';
                   const fillColor =
                     item.role === 'near'
-                      ? 'rgba(34, 211, 238, 0.14)'
-                      : 'rgba(251, 191, 36, 0.14)';
+                      ? 'rgba(90, 200, 250, 0.1)'
+                      : 'rgba(255, 214, 10, 0.1)';
 
                   return (
                     <g key={item.role}>
@@ -119,10 +127,10 @@ export const PhotoStage: React.FC<PhotoStageProps> = ({
                         width={width}
                         height={height}
                         fill={fillColor}
-                        stroke="#090b0e"
-                        strokeWidth={6}
+                        stroke="rgba(0, 0, 0, 0.45)"
+                        strokeWidth={4}
                         vectorEffect="non-scaling-stroke"
-                        rx={6}
+                        rx={10}
                       />
                       <rect
                         x={xmin}
@@ -131,9 +139,9 @@ export const PhotoStage: React.FC<PhotoStageProps> = ({
                         height={height}
                         fill="none"
                         stroke={strokeColor}
-                        strokeWidth={3}
+                        strokeWidth={2}
                         vectorEffect="non-scaling-stroke"
-                        rx={6}
+                        rx={10}
                       />
                     </g>
                   );
@@ -160,10 +168,11 @@ export const PhotoStage: React.FC<PhotoStageProps> = ({
                     left: `${leftPct}%`,
                   }}
                 >
+                  <span className="bbox-pill-dot" aria-hidden="true" />
+                  <span className="bbox-pill-label">{item.label}</span>
                   <span className="bbox-pill-role">
                     {item.role === 'near' ? 'NEAR' : 'FAR'}
                   </span>
-                  <span className="bbox-pill-label">{item.label}</span>
                 </div>
               );
             })}

@@ -29,26 +29,34 @@ export async function preparePhotoForComparison(
     throw new Error('Selected file is empty.');
   }
 
-  if (file.type && !ALLOWED_TYPES.has(file.type.toLowerCase())) {
+  const baseMime = file.type?.split(';')[0]?.trim().toLowerCase();
+  if (baseMime && !ALLOWED_TYPES.has(baseMime)) {
     throw new Error(
       `Unsupported image type "${file.type}". Please choose a JPEG, PNG, or WebP photo.`
     );
   }
 
-  let sourceWidth: number;
-  let sourceHeight: number;
-  let drawSource: CanvasImageSource;
+  let sourceWidth = 0;
+  let sourceHeight = 0;
+  let drawSource: CanvasImageSource | null = null;
   let cleanupBitmap: (() => void) | undefined;
 
   if (typeof createImageBitmap === 'function') {
-    const bitmap = await createImageBitmap(file, {
-      imageOrientation: 'from-image',
-    });
-    sourceWidth = bitmap.width;
-    sourceHeight = bitmap.height;
-    drawSource = bitmap;
-    cleanupBitmap = () => bitmap.close();
-  } else {
+    try {
+      const bitmap = await createImageBitmap(file, {
+        imageOrientation: 'from-image',
+      });
+      sourceWidth = bitmap.width;
+      sourceHeight = bitmap.height;
+      drawSource = bitmap;
+      cleanupBitmap = () => bitmap.close();
+    } catch {
+      // Fall back to HTMLImageElement decoding (e.g. Safari/WebKit edge cases)
+      drawSource = null;
+    }
+  }
+
+  if (!drawSource) {
     const tempUrl = URL.createObjectURL(file);
     try {
       const img = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -63,6 +71,11 @@ export async function preparePhotoForComparison(
     } finally {
       URL.revokeObjectURL(tempUrl);
     }
+  }
+
+  if (sourceWidth <= 0 || sourceHeight <= 0) {
+    cleanupBitmap?.();
+    throw new Error('Could not determine image dimensions for selected photo.');
   }
 
   try {

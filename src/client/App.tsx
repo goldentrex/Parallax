@@ -25,6 +25,7 @@ import { VoiceControls } from './components/VoiceControls';
 import { LiveCameraView } from './components/LiveCameraView';
 import { CalibratedPanel } from './components/CalibratedPanel';
 import { AnchorEditorModal } from './components/AnchorEditorModal';
+import { TechnicalView } from './components/TechnicalView';
 
 type FlowStep = 'start' | 'handoff' | 'live-lock' | 'live-trial' | 'result';
 type CompareStatus = 'idle' | 'comparing' | 'done' | 'error';
@@ -67,7 +68,8 @@ export const App: React.FC = () => {
 
   const [status, setStatus] = useState<CompareStatus>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [viewMode, setViewMode] = useState<'wipe' | 'anchors'>('wipe');
+  const [viewMode, setViewMode] = useState<'wipe' | 'anchors' | 'tech'>('wipe');
+  const lastStandardViewRef = useRef<'wipe' | 'anchors'>('wipe');
   const [showWipeAnchors, setShowWipeAnchors] = useState(true);
   const [whyOpen, setWhyOpen] = useState(false);
   const [loadingSample, setLoadingSample] = useState(false);
@@ -103,6 +105,31 @@ export const App: React.FC = () => {
       player.cancelForNewShot(true);
     };
   }, []);
+
+  useEffect(() => {
+    if (step !== 'result' || anchorEditorOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === 't' || e.key === 'T') {
+        e.preventDefault();
+        setViewMode((prev) =>
+          prev === 'tech' ? lastStandardViewRef.current : 'tech'
+        );
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [step, anchorEditorOpen]);
 
   const activeAttempt = attempts[activeAttemptIdx] ?? null;
   const activeResult = activeAttempt?.result ?? null;
@@ -407,44 +434,51 @@ export const App: React.FC = () => {
     <div className="app-shell">
       {hiddenInputs}
 
-      <header className="top-bar">
-        <div className="top-bar-row">
+      <header className="nav-bar">
+        <div className="nav-bar-inner">
           <div className="brand-lockup">
-            <span className="brand-dot" aria-hidden="true" />
+            <span className="brand-icon" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M4 8V6a2 2 0 0 1 2-2h2" />
+                <path d="M4 16v2a2 2 0 0 0 2 2h2" />
+                <path d="M16 4h2a2 2 0 0 1 2 2v2" />
+                <path d="M16 20h2a2 2 0 0 0 2-2v-2" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+            </span>
             <h1 className="brand-title">Parallax</h1>
-            <span className="brand-tag">Photo Handoff</span>
+            <span className="brand-pill">Photo Handoff</span>
           </div>
 
-          {referencePhoto && (
-            <button
-              type="button"
-              className="chip-btn"
-              onClick={handleResetReference}
-            >
-              Reset reference
-            </button>
-          )}
+          <div className="nav-actions">
+            {referencePhoto && (
+              <button
+                type="button"
+                className="chip-btn"
+                onClick={handleResetReference}
+              >
+                New Session
+              </button>
+            )}
+          </div>
         </div>
-        <p className="brand-lead">
-          Set up the shot, hand over your phone, and let Parallax guide the other
-          person back to your exact framing.
-        </p>
       </header>
 
       <main className="main-content">
         {/* Global analyzing indicator */}
         {status === 'comparing' && (
-          <div className="status-banner status-banner--matched" role="status">
-            <div className="matched-header">
-              <strong>Analyzing static near &amp; far landmarks with Gemini…</strong>
-              <button
-                type="button"
-                className="chip-btn"
-                onClick={handleCancelCompare}
-              >
-                Cancel
-              </button>
+          <div className="status-banner status-banner--analyzing" role="status">
+            <div className="analyzing-row">
+              <span className="apple-spinner" aria-hidden="true" />
+              <span>Analyzing static near &amp; far landmarks with Gemini…</span>
             </div>
+            <button
+              type="button"
+              className="chip-btn"
+              onClick={handleCancelCompare}
+            >
+              Cancel
+            </button>
           </div>
         )}
 
@@ -452,7 +486,7 @@ export const App: React.FC = () => {
         {errorMessage && (
           <div className="status-banner status-banner--error" role="alert">
             <div className="status-banner-body">
-              <strong>Action could not complete</strong>
+              <strong>Could not complete</strong>
               <p>{errorMessage}</p>
             </div>
             {referencePhoto && activeAttempt && (
@@ -469,15 +503,18 @@ export const App: React.FC = () => {
 
         {/* STEP 1: START / LOCK REFERENCE */}
         {step === 'start' && (
-          <section className="hero-card">
-            <span className="step-badge">STEP 1 · SET UP YOUR SHOT</span>
-            <h2 className="hero-title">
-              “I set up this photo. Now I want to be in it.”
-            </h2>
-            <p className="hero-copy">
-              Include one rigid foreground object near the subject and one visible
-              background landmark. Parallax ignores people and pose changes.
-            </p>
+          <section className="hero-section">
+            <div className="hero-header">
+              <span className="hero-eyebrow">Step 1 · Lock Reference Framing</span>
+              <h2 className="hero-title">
+                Frame the shot. Hand over your phone.
+              </h2>
+              <p className="hero-copy">
+                Set up your exact composition, then step into the frame. Parallax
+                guides the other person straight back to your spot—ignoring people
+                and pose changes.
+              </p>
+            </div>
 
             <div className="hero-actions">
               <button
@@ -485,29 +522,35 @@ export const App: React.FC = () => {
                 className="compare-btn"
                 onClick={() => setStep('live-lock')}
               >
-                Lock this framing (Camera)
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+                  <circle cx="12" cy="13" r="3" />
+                </svg>
+                Lock Framing with Camera
               </button>
-              <button
-                type="button"
-                className="secondary-btn"
-                onClick={() => refCameraInputRef.current?.click()}
-              >
-                Native camera still
-              </button>
-              <button
-                type="button"
-                className="secondary-btn"
-                onClick={() => refInputRef.current?.click()}
-              >
-                Choose a reference
-              </button>
+              <div className="hero-actions-secondary">
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  onClick={() => refCameraInputRef.current?.click()}
+                >
+                  Take Still
+                </button>
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  onClick={() => refInputRef.current?.click()}
+                >
+                  Choose Photo
+                </button>
+              </div>
             </div>
 
             <div className="sample-strip">
-              <div>
-                <strong>Want to see it work immediately?</strong>
-                <p className="photo-card-subtitle">
-                  Runs a real two-depth parallax pair through Gemini 4 Hydrogen + deterministic geometry.
+              <div className="sample-strip-text">
+                <strong className="sample-strip-title">Try an instant demo</strong>
+                <p className="sample-strip-sub">
+                  Compare a real two-depth parallax pair with Gemini vision &amp; deterministic geometry.
                 </p>
               </div>
               <button
@@ -516,14 +559,13 @@ export const App: React.FC = () => {
                 disabled={loadingSample || status === 'comparing'}
                 onClick={handleTrySample}
               >
-                {loadingSample ? 'Loading sample…' : 'Try a sample'}
+                {loadingSample ? 'Loading…' : 'Try Sample'}
               </button>
             </div>
 
-            <p className="privacy-disclosure">
-              <strong>Privacy notice:</strong> Selected stills are sent to Google
-              Gemini in memory for landmark comparison and are never stored on the
-              Parallax server.
+            <p className="privacy-footnote">
+              <strong>Privacy:</strong> Selected photos are analyzed in memory by
+              Google Gemini and are never stored on the Parallax server.
             </p>
           </section>
         )}
@@ -547,42 +589,62 @@ export const App: React.FC = () => {
           />
         )}
 
-        {/* STEP 2: DISTINCT HAND OFF PHONE SCREEN */}
+        {/* STEP 2: DISTINCT HAND OFF PHONE SCREEN (mirrors HandoffCardView.swift) */}
         {step === 'handoff' && referencePhoto && (
           <section className="handoff-card">
-            <span className="step-badge">STEP 2 · HAND OFF PHONE</span>
-            <h2 className="hero-title">Hand your phone to the photographer</h2>
-            <p className="hero-copy">
-              Your reference framing is locked below. Ask them to stand where they
-              think the shot was taken and take a trial photo.
-            </p>
+            <div className="handoff-photo-frame">
+              <img
+                src={referencePhoto.previewUrl}
+                alt="Locked reference thumbnail"
+                className="handoff-thumb"
+              />
+              <span className="handoff-thumb-badge">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M18 10h-1V7a5 5 0 0 0-10 0v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2ZM9 7a3 3 0 0 1 6 0v3H9V7Z" />
+                </svg>
+                Locked Reference
+              </span>
+            </div>
 
-            <div className="handoff-preview-row">
-              <div className="handoff-thumb-wrap">
-                <img
-                  src={referencePhoto.previewUrl}
-                  alt="Locked reference thumbnail"
-                  className="handoff-thumb"
-                />
-                <span className="handoff-thumb-badge">LOCKED REFERENCE</span>
-              </div>
+            <div className="handoff-copy-block">
+              <h2 className="handoff-title">Hand to your photographer</h2>
+              <p className="handoff-subtitle">
+                Step into the frame. Parallax will guide them straight back to
+                your exact spot.
+              </p>
+            </div>
 
-              <div className="handoff-actions">
-                <button
-                  type="button"
-                  className="compare-btn"
-                  disabled={status === 'comparing'}
-                  onClick={() => trialCameraInputRef.current?.click()}
-                >
-                  Take a trial shot
-                </button>
+            <div className="voice-card-standalone">
+              <VoiceControls
+                state={voiceState}
+                onToggleEnabled={() =>
+                  voicePlayerRef.current?.setEnabled(!voiceState.enabled)
+                }
+                onToggleMuted={() =>
+                  voicePlayerRef.current?.setMuted(!voiceState.muted)
+                }
+                onVolumeChange={(v) => voicePlayerRef.current?.setVolume(v)}
+                onReplay={() => void voicePlayerRef.current?.replayLastCue()}
+              />
+            </div>
+
+            <div className="handoff-actions-stack">
+              <button
+                type="button"
+                className="compare-btn"
+                disabled={status === 'comparing'}
+                onClick={() => trialCameraInputRef.current?.click()}
+              >
+                Take a Trial Shot
+              </button>
+              <div className="handoff-actions-row">
                 <button
                   type="button"
                   className="secondary-btn"
                   disabled={status === 'comparing'}
                   onClick={() => setStep('live-trial')}
                 >
-                  Live overlay camera
+                  Live Overlay
                 </button>
                 <button
                   type="button"
@@ -590,22 +652,10 @@ export const App: React.FC = () => {
                   disabled={status === 'comparing'}
                   onClick={() => trialUploadInputRef.current?.click()}
                 >
-                  Upload trial photo
+                  Upload Photo
                 </button>
               </div>
             </div>
-
-            <VoiceControls
-              state={voiceState}
-              onToggleEnabled={() =>
-                voicePlayerRef.current?.setEnabled(!voiceState.enabled)
-              }
-              onToggleMuted={() =>
-                voicePlayerRef.current?.setMuted(!voiceState.muted)
-              }
-              onVolumeChange={(v) => voicePlayerRef.current?.setVolume(v)}
-              onReplay={() => void voicePlayerRef.current?.replayLastCue()}
-            />
           </section>
         )}
 
@@ -641,29 +691,35 @@ export const App: React.FC = () => {
                 aria-live="polite"
               >
                 <div className="cue-hero-top">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                    <span className="step-badge">
+                  <div className="cue-status-group">
+                    <span className="cue-status-pill">
+                      <span
+                        className={`status-dot status-dot--${activeResult.guidance.severity}`}
+                        aria-hidden="true"
+                      />
                       {calibratedOverride?.stable && !calibratedOverride.fallbackToQualitative
-                        ? 'CALIBRATED METRIC CUE'
+                        ? 'Calibrated Metric Cue'
                         : activeResult.guidance.severity === 'ready'
-                          ? 'FRAMING READY'
+                          ? 'Framing Aligned'
                           : activeResult.guidance.severity === 'adjust'
-                            ? 'CAMERA CORRECTION'
-                            : 'NEEDS CLEARER ANCHORS'}
+                            ? 'Camera Correction'
+                            : 'Needs Clearer Anchors'}
                     </span>
                     {activeResult.guidance.manuallyConfirmed && (
-                      <span className="model-chip" style={{ color: '#34d399', borderColor: 'rgba(52, 211, 153, 0.45)' }}>
-                        ✓ Anchors Manually Confirmed
+                      <span className="model-chip model-chip--confirmed">
+                        ✓ Manually Confirmed
                       </span>
                     )}
                   </div>
                   <span className="model-chip">{activeResult.model}</span>
                 </div>
+
                 <h2 className="cue-headline">
                   {calibratedOverride?.stable && !calibratedOverride.fallbackToQualitative
                     ? calibratedOverride.headline
                     : activeResult.guidance.headline}
                 </h2>
+
                 {calibratedOverride?.stable && !calibratedOverride.fallbackToQualitative ? (
                   <p className="cue-followup">{activeResult.guidance.headline}</p>
                 ) : (
@@ -672,45 +728,23 @@ export const App: React.FC = () => {
                   )
                 )}
 
-                {/* Visual Near vs Far Scale Badges right next to the cue (Prompt 3) */}
+                {/* Visual Near vs Far Scale Badges right next to the cue */}
                 {(activeResult.guidance.measurements.sNear !== null ||
                   activeResult.guidance.measurements.sFar !== null ||
                   activeResult.guidance.needsManualConfirmation ||
                   activeResult.guidance.severity === 'unclear') && (
-                  <div
-                    style={{
-                      display: 'flex',
-                      flexWrap: 'wrap',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: '10px',
-                      marginTop: '6px',
-                      marginBottom: '6px',
-                    }}
-                  >
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                  <div className="cue-metrics-row">
+                    <div className="scale-pills-group">
                       {activeResult.guidance.measurements.sNear !== null && (
-                        <span
-                          className="model-chip"
-                          style={{
-                            borderColor: 'rgba(34, 211, 238, 0.5)',
-                            color: '#22d3ee',
-                            fontSize: '0.78rem',
-                          }}
-                        >
-                          Near scale: {activeResult.guidance.measurements.sNear.toFixed(2)}×
+                        <span className="scale-pill">
+                          <span className="scale-dot scale-dot--near" aria-hidden="true" />
+                          Near {activeResult.guidance.measurements.sNear.toFixed(2)}×
                         </span>
                       )}
                       {activeResult.guidance.measurements.sFar !== null && (
-                        <span
-                          className="model-chip"
-                          style={{
-                            borderColor: 'rgba(251, 191, 36, 0.5)',
-                            color: '#fbbf24',
-                            fontSize: '0.78rem',
-                          }}
-                        >
-                          Far scale: {activeResult.guidance.measurements.sFar.toFixed(2)}×
+                        <span className="scale-pill">
+                          <span className="scale-dot scale-dot--far" aria-hidden="true" />
+                          Far {activeResult.guidance.measurements.sFar.toFixed(2)}×
                         </span>
                       )}
                     </div>
@@ -720,15 +754,15 @@ export const App: React.FC = () => {
                       className={
                         activeResult.guidance.needsManualConfirmation ||
                         activeResult.guidance.severity === 'unclear'
-                          ? 'retry-btn'
+                          ? 'chip-btn chip-btn--tinted'
                           : 'chip-btn'
                       }
                       onClick={() => setAnchorEditorOpen(true)}
                     >
                       {activeResult.guidance.needsManualConfirmation ||
                       activeResult.guidance.severity === 'unclear'
-                        ? 'Confirm / Adjust Anchors'
-                        : 'Adjust anchors'}
+                        ? 'Confirm Anchors'
+                        : 'Adjust Anchors'}
                     </button>
                   </div>
                 )}
@@ -747,7 +781,7 @@ export const App: React.FC = () => {
               </section>
             )}
 
-            {/* Retake Action Bar (keeps reference locked!) */}
+            {/* Retake Action Bar (keeps reference locked) */}
             <div className="retake-bar">
               <button
                 type="button"
@@ -755,7 +789,7 @@ export const App: React.FC = () => {
                 disabled={status === 'comparing'}
                 onClick={() => trialCameraInputRef.current?.click()}
               >
-                Retake trial shot
+                Retake Trial Shot
               </button>
               <button
                 type="button"
@@ -763,7 +797,7 @@ export const App: React.FC = () => {
                 disabled={status === 'comparing'}
                 onClick={() => setStep('live-trial')}
               >
-                Live overlay
+                Live Overlay
               </button>
               <button
                 type="button"
@@ -771,53 +805,84 @@ export const App: React.FC = () => {
                 disabled={status === 'comparing'}
                 onClick={() => trialUploadInputRef.current?.click()}
               >
-                Upload retake
+                Upload Retake
               </button>
             </div>
 
-            {/* Attempt Switcher (Earlier vs Corrected) + View Mode Tabs */}
+            {/* Attempt Switcher + iOS Segmented View Mode Tabs */}
             <div className="view-controls-row">
-              {attempts.length > 1 && (
-                <div className="pill-group" role="tablist" aria-label="Trial attempts">
+              {attempts.length > 1 ? (
+                <div className="segmented-control" role="tablist" aria-label="Trial attempts">
                   {attempts.map((a, idx) => (
                     <button
                       key={a.id}
                       type="button"
                       role="tab"
                       aria-selected={idx === activeAttemptIdx}
-                      className={`chip-btn ${idx === activeAttemptIdx ? 'chip-btn--primary' : ''}`}
+                      className={`segmented-item ${idx === activeAttemptIdx ? 'is-selected' : ''}`}
                       onClick={() => setActiveAttemptIdx(idx)}
                     >
                       {a.label}
                     </button>
                   ))}
                 </div>
+              ) : (
+                <span />
               )}
 
-              <div className="pill-group" role="tablist" aria-label="Comparison view mode">
+              <div className="segmented-control" role="tablist" aria-label="Comparison view mode">
                 <button
                   type="button"
                   role="tab"
                   aria-selected={viewMode === 'wipe'}
-                  className={`chip-btn ${viewMode === 'wipe' ? 'chip-btn--primary' : ''}`}
-                  onClick={() => setViewMode('wipe')}
+                  className={`segmented-item ${viewMode === 'wipe' ? 'is-selected' : ''}`}
+                  onClick={() => {
+                    lastStandardViewRef.current = 'wipe';
+                    setViewMode('wipe');
+                  }}
                 >
-                  Wipe compare
+                  Wipe
                 </button>
                 <button
                   type="button"
                   role="tab"
                   aria-selected={viewMode === 'anchors'}
-                  className={`chip-btn ${viewMode === 'anchors' ? 'chip-btn--primary' : ''}`}
-                  onClick={() => setViewMode('anchors')}
+                  className={`segmented-item ${viewMode === 'anchors' ? 'is-selected' : ''}`}
+                  onClick={() => {
+                    lastStandardViewRef.current = 'anchors';
+                    setViewMode('anchors');
+                  }}
                 >
-                  Side-by-side anchors
+                  Side-by-Side
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={viewMode === 'tech'}
+                  className={`segmented-item ${viewMode === 'tech' ? 'is-selected' : ''}`}
+                  onClick={() =>
+                    setViewMode((prev) =>
+                      prev === 'tech' ? lastStandardViewRef.current : 'tech'
+                    )
+                  }
+                  title="Toggle Technical Inspector (T)"
+                >
+                  Inspector <kbd className="kbd-hint">T</kbd>
                 </button>
               </div>
             </div>
 
             {/* Main Visual Comparison */}
-            {viewMode === 'wipe' ? (
+            {viewMode === 'tech' ? (
+              <TechnicalView
+                referencePhoto={referencePhoto}
+                trialPhoto={activeAttempt.photo}
+                trialLabel={activeAttempt.label}
+                result={activeResult}
+                voiceState={voiceState}
+                calibratedResult={calibratedOverride}
+              />
+            ) : viewMode === 'wipe' ? (
               <WipeCompare
                 reference={referencePhoto}
                 trial={activeAttempt.photo}
@@ -833,7 +898,7 @@ export const App: React.FC = () => {
             ) : (
               <div className="stages-grid">
                 <PhotoStage
-                  stepBadge="IMAGE 1 · REFERENCE"
+                  stepBadge="Reference"
                   title="Locked Reference"
                   subtitle="Target framing"
                   photo={referencePhoto}
@@ -842,7 +907,7 @@ export const App: React.FC = () => {
                   onSelectFile={(f) => void handleLockReferenceFile(f)}
                 />
                 <PhotoStage
-                  stepBadge={`IMAGE 2 · ${activeAttempt.label.toUpperCase()}`}
+                  stepBadge={activeAttempt.label}
                   title={activeAttempt.label}
                   subtitle="Compared against locked reference"
                   photo={activeAttempt.photo}
@@ -853,7 +918,7 @@ export const App: React.FC = () => {
               </div>
             )}
 
-            {/* Collapsible "Why this cue" measurements panel */}
+            {/* Collapsible "Framing Details" measurements panel */}
             {activeResult && (
               <section className="why-card">
                 <button
@@ -862,10 +927,17 @@ export const App: React.FC = () => {
                   onClick={() => setWhyOpen((v) => !v)}
                   aria-expanded={whyOpen}
                 >
-                  <span>
-                    <strong>Why this cue</strong> · Scale ratios &amp; static anchors
+                  <span className="disclosure-title-group">
+                    <span className="disclosure-title">Framing Details</span>
+                    <span className="disclosure-subtitle">
+                      Scale ratios &amp; static depth anchors
+                    </span>
                   </span>
-                  <span>{whyOpen ? 'Hide' : 'Show'}</span>
+                  <span className={`disclosure-chevron ${whyOpen ? 'is-open' : ''}`} aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="m6 9 6 6 6-6" />
+                    </svg>
+                  </span>
                 </button>
 
                 {whyOpen && (
@@ -913,7 +985,7 @@ export const App: React.FC = () => {
               </section>
             )}
 
-            {/* Optional Calibrated Mode (Prompt 3) */}
+            {/* Optional Calibrated Mode */}
             <CalibratedPanel
               referenceImage={activeResult?.referenceImage ?? null}
               trialImage={activeResult?.trialImage ?? null}
@@ -922,7 +994,7 @@ export const App: React.FC = () => {
               onCalibratedResultChange={setCalibratedOverride}
             />
 
-            {/* Manual Anchor Confirmation & Interactive Adjustment Modal (Prompt 2 & 3) */}
+            {/* Manual Anchor Confirmation & Interactive Adjustment Modal */}
             <AnchorEditorModal
               open={anchorEditorOpen}
               reference={referencePhoto}

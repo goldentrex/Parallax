@@ -210,17 +210,68 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
     setFarTrialBox(coerceInitialBox(initialFar?.trialBox, DEFAULT_FAR_BOX));
   }, [open, initialNear, initialFar]);
 
-  // Close on Escape key
+  // Close on Escape and support keyboard nudging/resizing when not typing in an input
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onCancel();
+        return;
+      }
+
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return;
+      }
+
+      const step = e.shiftKey ? 5 : 15;
+      const resizeStep = e.shiftKey ? 8 : 24;
+
+      const updateActiveBox = (transform: (box: NormalizedBox) => NormalizedBox) => {
+        if (activeRole === 'near') {
+          if (activeSide === 'reference') setNearRefBox(transform);
+          else setNearTrialBox(transform);
+        } else {
+          if (activeSide === 'reference') setFarRefBox(transform);
+          else setFarTrialBox(transform);
+        }
+      };
+
+      switch (e.key) {
+        case 'ArrowLeft':
+          e.preventDefault();
+          updateActiveBox((b) => nudgeBox(b, -step, 0));
+          break;
+        case 'ArrowRight':
+          e.preventDefault();
+          updateActiveBox((b) => nudgeBox(b, step, 0));
+          break;
+        case 'ArrowUp':
+          e.preventDefault();
+          updateActiveBox((b) => nudgeBox(b, 0, -step));
+          break;
+        case 'ArrowDown':
+          e.preventDefault();
+          updateActiveBox((b) => nudgeBox(b, 0, step));
+          break;
+        case '+':
+        case '=':
+          e.preventDefault();
+          updateActiveBox((b) => resizeBoxFromCenter(b, resizeStep, resizeStep));
+          break;
+        case '-':
+        case '_':
+          e.preventDefault();
+          updateActiveBox((b) => resizeBoxFromCenter(b, -resizeStep, -resizeStep));
+          break;
+        default:
+          break;
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onCancel]);
+  }, [open, onCancel, activeRole, activeSide]);
 
   if (!open) {
     return null;
@@ -297,7 +348,7 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
     e: React.PointerEvent<HTMLDivElement>
   ) => {
     const session = dragRef.current;
-    if (!session || session.side !== side) return;
+    if (!session || session.side !== side || session.pointerId !== e.pointerId) return;
 
     const pt = clientPointToNormalized(side, e.clientX, e.clientY);
     if (!pt) return;
@@ -316,7 +367,7 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
     e: React.PointerEvent<HTMLDivElement>
   ) => {
     const session = dragRef.current;
-    if (!session || session.side !== side) return;
+    if (!session || session.side !== side || session.pointerId !== e.pointerId) return;
     dragRef.current = null;
 
     try {
@@ -356,6 +407,16 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
   const farLabelCheck = isAllowedStaticAnchorLabel(farLabel);
   if (!farLabelCheck.allowed) {
     validationErrors.push(`Far label: ${farLabelCheck.reason}`);
+  }
+
+  if (
+    nearLabelCheck.allowed &&
+    farLabelCheck.allowed &&
+    nearLabel.trim().toLowerCase() === farLabel.trim().toLowerCase()
+  ) {
+    validationErrors.push(
+      'Near and Far labels must name two distinct static landmarks at different depths.'
+    );
   }
 
   const nearRefCheck = validateAndNormalizeBox2d(
@@ -539,16 +600,16 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
             ref={stageRefObj}
             className={`anchor-ed-stage anchor-ed-stage--${side}`}
             role="application"
-            aria-label={`Draw ${activeRole === 'near' ? 'Near' : 'Far'} anchor box on ${title}`}
+            tabIndex={0}
+            aria-label={`Draw ${activeRole === 'near' ? 'Near' : 'Far'} anchor box on ${title}. Use arrow keys to nudge.`}
+            onFocus={() => setActiveSide(side)}
             onPointerDown={(e) => handleStagePointerDown(side, e)}
             onPointerMove={(e) => handleStagePointerMove(side, e)}
             onPointerUp={(e) => handleStagePointerUp(side, e)}
             onPointerCancel={(e) => handleStagePointerUp(side, e)}
             style={{
-              aspectRatio: `${safeW} / ${safeH}`,
-              width: '100%',
+              display: 'inline-block',
               maxWidth: '100%',
-              maxHeight: '42vh',
               margin: '0 auto',
               position: 'relative',
               overflow: 'hidden',
@@ -566,9 +627,11 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
               draggable={false}
               style={{
                 display: 'block',
-                width: '100%',
-                height: '100%',
-                objectFit: 'cover',
+                maxWidth: '100%',
+                maxHeight: '42vh',
+                width: 'auto',
+                height: 'auto',
+                aspectRatio: `${safeW} / ${safeH}`,
                 pointerEvents: 'none',
               }}
             />
@@ -666,7 +729,9 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
           className="anchor-ed-coords"
           style={{
             display: 'flex',
+            flexWrap: 'wrap',
             justifyContent: 'space-between',
+            gap: '4px 10px',
             fontSize: '0.7rem',
             color: '#94a3b8',
             fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
@@ -1003,7 +1068,7 @@ export const AnchorEditorModal: React.FC<AnchorEditorModalProps> = ({
           className="anchor-ed-stages-grid"
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))',
             gap: '12px',
           }}
         >

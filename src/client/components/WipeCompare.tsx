@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useId, useRef, useState } from 'react';
 import { validateAndNormalizeBox2d } from '../../shared/boxes';
 import type { LandmarkCorrespondence, NormalizedBox } from '../../shared/types';
 import type { PreparedPhoto } from '../lib/normalizeUpload';
@@ -38,9 +38,14 @@ export const WipeCompare: React.FC<WipeCompareProps> = ({
   onToggleAnchors,
   onSaveTrial,
 }) => {
+  const sliderId = useId();
   const [splitPct, setSplitPct] = useState(50);
+  const [isDragging, setIsDragging] = useState(false);
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const draggingRef = useRef(false);
+  const activePointerIdRef = useRef<number | null>(null);
+
+  const safeW = reference.width > 0 ? reference.width : 4;
+  const safeH = reference.height > 0 ? reference.height : 3;
 
   const updateFromClientX = (clientX: number) => {
     const rect = stageRef.current?.getBoundingClientRect();
@@ -50,18 +55,32 @@ export const WipeCompare: React.FC<WipeCompareProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    draggingRef.current = true;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    activePointerIdRef.current = e.pointerId;
+    setIsDragging(true);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic event errors
+    }
     updateFromClientX(e.clientX);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!draggingRef.current) return;
+    if (activePointerIdRef.current !== e.pointerId) return;
     updateFromClientX(e.clientX);
   };
 
-  const handlePointerUp = () => {
-    draggingRef.current = false;
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (activePointerIdRef.current !== e.pointerId) return;
+    activePointerIdRef.current = null;
+    setIsDragging(false);
+    try {
+      if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore release errors
+    }
   };
 
   const nearRefBox = safeBox(nearLandmark?.referenceBox);
@@ -70,8 +89,8 @@ export const WipeCompare: React.FC<WipeCompareProps> = ({
   const farTrialBox = safeBox(farLandmark?.trialBox);
 
   const refBoxes = [
-    nearRefBox ? { role: 'near' as const, box: nearRefBox, color: '#22d3ee' } : null,
-    farRefBox ? { role: 'far' as const, box: farRefBox, color: '#fbbf24' } : null,
+    nearRefBox ? { role: 'near' as const, box: nearRefBox, color: '#5AC8FA' } : null,
+    farRefBox ? { role: 'far' as const, box: farRefBox, color: '#FFD60A' } : null,
   ].filter((x): x is { role: 'near' | 'far'; box: NormalizedBox; color: string } => x !== null);
 
   const trialBoxes = [
@@ -81,7 +100,7 @@ export const WipeCompare: React.FC<WipeCompareProps> = ({
           label: nearLandmark.label,
           scale: sNear,
           box: nearTrialBox,
-          color: '#22d3ee',
+          color: '#5AC8FA',
         }
       : null,
     farTrialBox && farLandmark
@@ -90,7 +109,7 @@ export const WipeCompare: React.FC<WipeCompareProps> = ({
           label: farLandmark.label,
           scale: sFar,
           box: farTrialBox,
-          color: '#fbbf24',
+          color: '#FFD60A',
         }
       : null,
   ].filter(
@@ -108,19 +127,16 @@ export const WipeCompare: React.FC<WipeCompareProps> = ({
   return (
     <div className="wipe-card">
       <div className="wipe-toolbar">
-        <div className="wipe-legend">
-          <span className="wipe-pill wipe-pill--ref">Left: Reference</span>
-          <span className="wipe-pill wipe-pill--trial">Right: {trialLabel}</span>
-        </div>
+        <span className="wipe-toolbar-title">Slide to compare</span>
         <div className="wipe-toolbar-actions">
           {(nearLandmark || farLandmark) && (
             <button
               type="button"
-              className="chip-btn"
+              className={`chip-btn ${showAnchors ? 'chip-btn--tinted' : ''}`}
               onClick={onToggleAnchors}
               aria-pressed={showAnchors}
             >
-              {showAnchors ? 'Hide anchors' : 'Show anchors'}
+              {showAnchors ? 'Anchors On' : 'Anchors Off'}
             </button>
           )}
           <button
@@ -128,7 +144,7 @@ export const WipeCompare: React.FC<WipeCompareProps> = ({
             className="chip-btn chip-btn--primary"
             onClick={onSaveTrial}
           >
-            Save photo
+            Save Photo
           </button>
         </div>
       </div>
@@ -136,16 +152,33 @@ export const WipeCompare: React.FC<WipeCompareProps> = ({
       <div className="viewfinder-well">
         <div
           ref={stageRef}
-          className="aspect-stage wipe-stage"
-          style={{
-            aspectRatio: `${reference.width} / ${reference.height}`,
-            touchAction: 'none',
-          }}
+          className={`aspect-stage wipe-stage ${isDragging ? 'is-dragging' : ''}`}
+          style={
+            {
+              aspectRatio: `${safeW} / ${safeH}`,
+              '--stage-aspect': String(safeW / safeH),
+              touchAction: 'none',
+            } as React.CSSProperties
+          }
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
         >
+          {/* Floating iOS corner pills */}
+          <span
+            className={`wipe-corner-pill wipe-corner-pill--left ${splitPct <= 16 ? 'is-hidden' : ''}`}
+            aria-hidden="true"
+          >
+            Reference
+          </span>
+          <span
+            className={`wipe-corner-pill wipe-corner-pill--right ${splitPct >= 84 ? 'is-hidden' : ''}`}
+            aria-hidden="true"
+          >
+            {trialLabel}
+          </span>
+
           {/* Base layer: Trial photo + right-clipped Trial anchor boxes */}
           <img
             src={trial.previewUrl}
@@ -175,11 +208,11 @@ export const WipeCompare: React.FC<WipeCompareProps> = ({
                       y={item.box.ymin}
                       width={item.box.xmax - item.box.xmin}
                       height={item.box.ymax - item.box.ymin}
-                      fill="none"
-                      stroke="#090b0e"
-                      strokeWidth={5}
+                      fill={item.role === 'near' ? 'rgba(90, 200, 250, 0.08)' : 'rgba(255, 214, 10, 0.08)'}
+                      stroke="rgba(0, 0, 0, 0.45)"
+                      strokeWidth={4}
                       vectorEffect="non-scaling-stroke"
-                      rx={6}
+                      rx={10}
                     />
                     <rect
                       x={item.box.xmin}
@@ -188,9 +221,9 @@ export const WipeCompare: React.FC<WipeCompareProps> = ({
                       height={item.box.ymax - item.box.ymin}
                       fill="none"
                       stroke={item.color}
-                      strokeWidth={3}
+                      strokeWidth={2}
                       vectorEffect="non-scaling-stroke"
-                      rx={6}
+                      rx={10}
                     />
                   </g>
                 ))}
@@ -204,7 +237,7 @@ export const WipeCompare: React.FC<WipeCompareProps> = ({
                 const leftPct = Math.min(68, Math.max(1.5, item.box.xmin / 10));
                 const scaleStr =
                   typeof item.scale === 'number' && Number.isFinite(item.scale)
-                    ? ` · ${item.scale.toFixed(2)}×`
+                    ? `${item.scale.toFixed(2)}×`
                     : '';
                 return (
                   <div
@@ -214,11 +247,9 @@ export const WipeCompare: React.FC<WipeCompareProps> = ({
                     }`}
                     style={{ top: `${topPct}%`, left: `${leftPct}%` }}
                   >
-                    <span className="bbox-pill-role">
-                      {item.role === 'near' ? 'NEAR' : 'FAR'}
-                      {scaleStr}
-                    </span>
+                    <span className="bbox-pill-dot" aria-hidden="true" />
                     <span className="bbox-pill-label">{item.label}</span>
+                    {scaleStr && <span className="bbox-pill-role">{scaleStr}</span>}
                   </div>
                 );
               })}
@@ -255,10 +286,10 @@ export const WipeCompare: React.FC<WipeCompareProps> = ({
                     height={item.box.ymax - item.box.ymin}
                     fill="none"
                     stroke={item.color}
-                    strokeWidth={2.5}
+                    strokeWidth={2}
                     strokeDasharray="8 6"
                     vectorEffect="non-scaling-stroke"
-                    rx={6}
+                    rx={10}
                   />
                 ))}
               </svg>
@@ -271,17 +302,22 @@ export const WipeCompare: React.FC<WipeCompareProps> = ({
             style={{ left: `${splitPct}%` }}
             aria-hidden="true"
           >
-            <span className="wipe-handle">⇆</span>
+            <span className="wipe-handle">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                <path d="m9 18-6-6 6-6" />
+                <path d="m15 6 6 6-6 6" />
+              </svg>
+            </span>
           </div>
         </div>
       </div>
 
       <div className="wipe-slider-row">
-        <label htmlFor="wipe-range" className="wipe-slider-label">
-          Drag wipe ({splitPct}% Reference)
+        <label htmlFor={sliderId} className="wipe-slider-label">
+          Wipe ({splitPct}%)
         </label>
         <input
-          id="wipe-range"
+          id={sliderId}
           type="range"
           min={0}
           max={100}

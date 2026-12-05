@@ -66,6 +66,7 @@ export function createLiveCameraController(
   let stream: MediaStream | null = null;
   let boundVideo: HTMLVideoElement | null = null;
   let lifecycleBound = false;
+  let startSeq = 0;
 
   let state: LiveCameraState = {
     status: 'idle',
@@ -155,6 +156,7 @@ export function createLiveCameraController(
       }
 
       stopTracksOnly();
+      const seq = ++startSeq;
       emit({ status: 'starting', errorMessage: null });
 
       try {
@@ -167,11 +169,40 @@ export function createLiveCameraController(
           audio: false,
         });
 
+        // If stop() or another start() ran while waiting for permission, immediately release tracks.
+        if (seq !== startSeq) {
+          for (const track of mediaStream.getTracks()) {
+            try {
+              track.stop();
+            } catch {
+              // ignore
+            }
+          }
+          return false;
+        }
+
         stream = mediaStream;
         videoElement.srcObject = mediaStream;
         videoElement.muted = true;
         videoElement.setAttribute('playsinline', 'true');
         await videoElement.play();
+
+        if (seq !== startSeq) {
+          stopTracksOnly();
+          return false;
+        }
+
+        const updateDims = () => {
+          if (seq === startSeq && videoElement.videoWidth > 0 && videoElement.videoHeight > 0) {
+            emit({
+              videoWidth: videoElement.videoWidth,
+              videoHeight: videoElement.videoHeight,
+            });
+          }
+        };
+        if (videoElement.videoWidth === 0 || videoElement.videoHeight === 0) {
+          videoElement.addEventListener('loadedmetadata', updateDims, { once: true });
+        }
 
         bindLifecycle();
         emit({
@@ -182,6 +213,9 @@ export function createLiveCameraController(
         });
         return true;
       } catch (err) {
+        if (seq !== startSeq) {
+          return false;
+        }
         stopTracksOnly();
         const name = err instanceof Error ? err.name : '';
         if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
@@ -209,6 +243,7 @@ export function createLiveCameraController(
     },
 
     stop() {
+      startSeq += 1;
       stopTracksOnly();
       unbindLifecycle();
       emit({ status: 'idle', errorMessage: null, videoWidth: 0, videoHeight: 0 });

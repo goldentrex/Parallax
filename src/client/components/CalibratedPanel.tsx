@@ -27,6 +27,23 @@ export const CalibratedPanel: React.FC<CalibratedPanelProps> = ({
   const [actualTapedInput, setActualTapedInput] = useState('');
   const [syntheticMode, setSyntheticMode] = useState(false);
 
+  const zNearVal = Number(zNearInput);
+  const zFarVal = Number(zFarInput);
+  const hasDepthInputs = zNearInput.trim() !== '' && zFarInput.trim() !== '';
+  const depthOrderInvalid =
+    !syntheticMode &&
+    hasDepthInputs &&
+    Number.isFinite(zNearVal) &&
+    Number.isFinite(zFarVal) &&
+    zNearVal > 0 &&
+    zFarVal > 0 &&
+    zNearVal >= zFarVal;
+  const missingLandmarksForCalibration =
+    !syntheticMode &&
+    hasDepthInputs &&
+    !depthOrderInvalid &&
+    (!nearLandmark || !farLandmark || !referenceImage || !trialImage);
+
   const calibratedResult = useMemo(() => {
     if (syntheticMode) {
       const sNear = predictPinholeScale(0.6, -0.3, 1.5);
@@ -37,9 +54,14 @@ export const CalibratedPanel: React.FC<CalibratedPanelProps> = ({
       ]);
     }
 
-    const zNear = Number(zNearInput);
-    const zFar = Number(zFarInput);
-    if (!Number.isFinite(zNear) || !Number.isFinite(zFar) || zNear <= 0 || zFar <= 0) {
+    if (
+      !hasDepthInputs ||
+      !Number.isFinite(zNearVal) ||
+      !Number.isFinite(zFarVal) ||
+      zNearVal <= 0 ||
+      zFarVal <= 0 ||
+      zNearVal >= zFarVal
+    ) {
       return null;
     }
     if (!nearLandmark || !farLandmark || !referenceImage || !trialImage) {
@@ -50,20 +72,20 @@ export const CalibratedPanel: React.FC<CalibratedPanelProps> = ({
       [
         {
           label: nearLandmark.label,
-          referenceDepthMeters: zNear,
+          referenceDepthMeters: zNearVal,
           referenceBox: nearLandmark.referenceBox,
           trialBox: nearLandmark.trialBox,
         },
         {
           label: farLandmark.label,
-          referenceDepthMeters: zFar,
+          referenceDepthMeters: zFarVal,
           referenceBox: farLandmark.referenceBox,
           trialBox: farLandmark.trialBox,
         },
       ],
       { referenceImage, trialImage }
     );
-  }, [syntheticMode, zNearInput, zFarInput, nearLandmark, farLandmark, referenceImage, trialImage]);
+  }, [syntheticMode, hasDepthInputs, zNearVal, zFarVal, nearLandmark, farLandmark, referenceImage, trialImage]);
 
   useEffect(() => {
     if (!open || syntheticMode) {
@@ -164,6 +186,18 @@ export const CalibratedPanel: React.FC<CalibratedPanelProps> = ({
                 : 'Verify synthetic fixture (0.60 m / 1.20 m)'}
             </button>
           </div>
+
+          {depthOrderInvalid && (
+            <p className="inline-error" role="alert">
+              Far landmark depth (Z_far) must be greater than Near landmark depth (Z_near).
+            </p>
+          )}
+
+          {missingLandmarksForCalibration && (
+            <p className="privacy-disclosure" role="status">
+              Confirm or match both Near and Far static landmarks first to compute calibrated distance.
+            </p>
+          )}
 
           {calibratedResult && (
             <div

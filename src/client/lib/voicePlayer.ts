@@ -40,6 +40,7 @@ export interface AudioPlaybackAdapter {
 export function createBrowserAudioAdapter(): AudioPlaybackAdapter {
   let audioEl: HTMLAudioElement | null = null;
   let activeUrl: string | null = null;
+  let playGen = 0;
 
   function ensureElement(): HTMLAudioElement {
     if (!audioEl) {
@@ -63,17 +64,20 @@ export function createBrowserAudioAdapter(): AudioPlaybackAdapter {
       // Prime the Audio element synchronously inside the user's tap gesture
       // with a minimal 44-byte silent WAV data URL so Safari permits later async playback.
       const el = ensureElement();
+      const gen = ++playGen;
       const silentWav =
         'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
       el.src = silentWav;
       el.muted = true;
       void el.play().then(
         () => {
+          if (gen !== playGen) return;
           el.pause();
           el.currentTime = 0;
           el.muted = false;
         },
         () => {
+          if (gen !== playGen) return;
           el.muted = false;
         }
       );
@@ -81,6 +85,7 @@ export function createBrowserAudioAdapter(): AudioPlaybackAdapter {
 
     async playBlob(blob: Blob, volume: number): Promise<void> {
       const el = ensureElement();
+      playGen += 1;
       el.pause();
       revokeActiveUrl();
       activeUrl = URL.createObjectURL(blob);
@@ -92,6 +97,7 @@ export function createBrowserAudioAdapter(): AudioPlaybackAdapter {
     },
 
     stop() {
+      playGen += 1;
       if (audioEl) {
         audioEl.pause();
         audioEl.currentTime = 0;
@@ -344,7 +350,8 @@ export function createVoiceCuePlayer(options?: {
 
       const cueId = state.lastCueId;
       if (pendingBlobForTap && clientCache.has(cueId)) {
-        const seq = ++requestSeq;
+        abortPendingAndStop();
+        const seq = requestSeq;
         await playCachedOrBlob(seq, cueId, clientCache.get(cueId)!);
         return;
       }

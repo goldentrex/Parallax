@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import type { LandmarkCorrespondence } from '../../shared/types';
 import {
   createLiveCameraController,
@@ -34,6 +34,7 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
   onFallbackUpload,
   onExit,
 }) => {
+  const opacitySliderId = useId();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const controllerRef = useRef<ReturnType<typeof createLiveCameraController> | null>(null);
   const [camState, setCamState] = useState<LiveCameraState>({
@@ -44,6 +45,7 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
   });
   const [overlayOpacity, setOverlayOpacity] = useState(0.38);
   const [captureError, setCaptureError] = useState<string | null>(null);
+  const [isCapturing, setIsCapturing] = useState(false);
 
   useEffect(() => {
     const controller = createLiveCameraController(setCamState);
@@ -66,13 +68,18 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
   };
 
   const targetAspect =
-    mode === 'handoff-trial' && referencePhoto
+    mode === 'handoff-trial' &&
+    referencePhoto &&
+    referencePhoto.width > 0 &&
+    referencePhoto.height > 0
       ? referencePhoto.width / referencePhoto.height
       : undefined;
 
   const captureCurrent = async (action: 'lock' | 'check' | 'save') => {
+    if (isCapturing) return;
     setCaptureError(null);
     if (!controllerRef.current) return;
+    setIsCapturing(true);
     try {
       const still = await controllerRef.current.captureStill({
         targetAspectRatio: targetAspect,
@@ -89,12 +96,23 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
       setCaptureError(
         err instanceof Error ? err.message : 'Could not capture frame from camera.'
       );
+    } finally {
+      setIsCapturing(false);
     }
   };
 
-  const aspectStyle = targetAspect
-    ? { aspectRatio: `${referencePhoto!.width} / ${referencePhoto!.height}` }
-    : { aspectRatio: '3 / 4' };
+  const aspectNum = targetAspect ?? 3 / 4;
+  const aspectStyle = (
+    targetAspect && referencePhoto
+      ? {
+          aspectRatio: `${referencePhoto.width} / ${referencePhoto.height}`,
+          '--stage-aspect': String(aspectNum),
+        }
+      : {
+          aspectRatio: '3 / 4',
+          '--stage-aspect': String(aspectNum),
+        }
+  ) as React.CSSProperties;
 
   return (
     <section className="live-camera-card" aria-label="Live camera framing overlay">
@@ -224,11 +242,11 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
 
       {mode === 'handoff-trial' && camState.status === 'active' && (
         <div className="wipe-slider-row">
-          <label htmlFor="ref-opacity" className="wipe-slider-label">
+          <label htmlFor={opacitySliderId} className="wipe-slider-label">
             Reference overlay ({Math.round(overlayOpacity * 100)}%)
           </label>
           <input
-            id="ref-opacity"
+            id={opacitySliderId}
             type="range"
             min={0}
             max={85}
@@ -251,26 +269,28 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
             <button
               type="button"
               className="compare-btn"
-              onClick={() => captureCurrent('lock')}
+              disabled={isCapturing}
+              onClick={() => void captureCurrent('lock')}
             >
-              Lock this framing
+              {isCapturing ? 'Capturing…' : 'Lock this framing'}
             </button>
           ) : (
             <>
               <button
                 type="button"
                 className="compare-btn"
-                disabled={isAnalyzing}
-                onClick={() => captureCurrent('check')}
+                disabled={isAnalyzing || isCapturing}
+                onClick={() => void captureCurrent('check')}
               >
-                {isAnalyzing ? 'Analyzing frame…' : 'Check framing'}
+                {isAnalyzing ? 'Analyzing frame…' : isCapturing ? 'Capturing…' : 'Check framing'}
               </button>
               <button
                 type="button"
                 className="secondary-btn"
-                onClick={() => captureCurrent('save')}
+                disabled={isCapturing}
+                onClick={() => void captureCurrent('save')}
               >
-                Take photo
+                {isCapturing ? 'Saving…' : 'Take photo'}
               </button>
             </>
           )}
