@@ -398,6 +398,8 @@ struct GuidanceOverlayView: View {
         case .lowerCamera, .tiltDown: return "arrow.down.to.line.circle.fill"
         case .zoomOut: return "minus.magnifyingglass"
         case .zoomIn: return "plus.magnifyingglass"
+        case .rollLeft: return "arrow.counterclockwise.circle.fill"
+        case .rollRight: return "arrow.clockwise.circle.fill"
         case .unclear: return "questionmark.circle.fill"
         }
     }

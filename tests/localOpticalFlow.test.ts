@@ -284,4 +284,77 @@ describe('Prompt 5A local optical flow & continuous parallax tracker', () => {
     expect(occludedStep.trackedNearBox).toBeNull();
     expect(occludedStep.trackedFarBox).toBeNull();
   });
+
+  it('Test 4: tracks larger handheld pan (+12px x, -8px y) in a single step via 3-level pyramid', () => {
+    const seedGray = renderSyntheticScene(baseNear, baseFar);
+    const created = createLocalParallaxTracker({
+      seedGray,
+      width: WIDTH,
+      height: HEIGHT,
+      referenceImage: REF_DIMS,
+      nearLandmark: {
+        label: 'stone bollard',
+        referenceBox: NEAR_BOX,
+        trialBox: NEAR_BOX,
+        manuallyConfirmed: true,
+      },
+      farLandmark: {
+        label: 'clock tower arch',
+        referenceBox: FAR_BOX,
+        trialBox: FAR_BOX,
+        manuallyConfirmed: true,
+      },
+    });
+
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+
+    const pannedFrame = renderSyntheticScene(
+      { ...baseNear, dxPx: 12, dyPx: -8 },
+      { ...baseFar, dxPx: 12, dyPx: -8 }
+    );
+    const step = created.tracker.stepFrame(pannedFrame);
+
+    expect(step.state).toBe('tracking');
+    if (step.state !== 'tracking') return;
+    expect(step.inliersNear).toBeGreaterThanOrEqual(6);
+    expect(step.inliersFar).toBeGreaterThanOrEqual(6);
+  });
+
+  it('Test 5: blocks false HOLD_CLOSE when referenceGray does not visually match the live frame', () => {
+    const seedGray = renderSyntheticScene(baseNear, baseFar);
+    // Reference frame is completely different (shifted far away)
+    const mismatchedRefGray = renderSyntheticScene(
+      { ...baseNear, dxPx: 90, dyPx: -65 },
+      { ...baseFar, dxPx: -85, dyPx: 55 }
+    );
+
+    const created = createLocalParallaxTracker({
+      seedGray,
+      referenceGray: mismatchedRefGray,
+      width: WIDTH,
+      height: HEIGHT,
+      referenceImage: REF_DIMS,
+      nearLandmark: {
+        label: 'stone bollard',
+        referenceBox: NEAR_BOX,
+        trialBox: NEAR_BOX,
+        manuallyConfirmed: true,
+      },
+      farLandmark: {
+        label: 'clock tower arch',
+        referenceBox: FAR_BOX,
+        trialBox: FAR_BOX,
+        manuallyConfirmed: true,
+      },
+    });
+
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+
+    // Even though live frame matches seedGray (so KLT inliers are high and boxes == refBox),
+    // visual verification against referenceGray must block HOLD_CLOSE and transition to lost.
+    const step = created.tracker.stepFrame(seedGray);
+    expect(step.state).toBe('lost');
+  });
 });

@@ -37,6 +37,7 @@ import {
   type LiveTalkbackService,
 } from './liveTalkbackService.js';
 import { evaluateQualitativeGeometry } from '../shared/geometry.js';
+import { verifyCompareVisualMatch } from './visualVerification.js';
 import type { ApiErrorResponse } from '../shared/types.js';
 
 const ALLOWED_MIMES = new Set([
@@ -111,6 +112,7 @@ export function createApp(deps: AppDependencies = {}): Express {
       milestone: 'M2-core',
       backend: config.backend,
       visionModel: config.visionModel,
+      liveVisionModel: config.liveVisionModel,
       ttsModel: config.ttsModel,
       liveModel,
       maxUploadBytes: config.maxUploadBytes,
@@ -277,24 +279,71 @@ export function createApp(deps: AppDependencies = {}): Express {
       }
 
       try {
+        const isLiveMode =
+          req.query.mode === 'live' ||
+          (typeof req.body?.mode === 'string' && req.body.mode === 'live');
+        const targetDimension = isLiveMode
+          ? Math.min(config.maxNormalizedDimension, 640)
+          : config.maxNormalizedDimension;
         const [normalizedRef, normalizedTrial] = await Promise.all([
-          normalizeUploadedImage(refFile.buffer, config.maxNormalizedDimension),
-          normalizeUploadedImage(
-            trialFile.buffer,
-            config.maxNormalizedDimension
-          ),
+          normalizeUploadedImage(refFile.buffer, targetDimension),
+          normalizeUploadedImage(trialFile.buffer, targetDimension),
         ]);
 
-        const rawResult = await gemini.compareTwoPhotos(
+        let rawResult = await gemini.compareTwoPhotos(
           normalizedRef,
-          normalizedTrial
+          normalizedTrial,
+          isLiveMode ? { fast: true } : undefined
         );
-        const guidance = evaluateQualitativeGeometry({
+        let guidance = evaluateQualitativeGeometry({
           referenceImage: rawResult.referenceImage,
           trialImage: rawResult.trialImage,
           nearLandmark: rawResult.matched ? rawResult.nearLandmark : null,
           farLandmark: rawResult.matched ? rawResult.farLandmark : null,
         });
+
+        // Visual verification gate: reject hallucinated/coordinate-copied landmark boxes
+        // and block false HOLD_CLOSE when the static background does not visually align.
+        if (
+          rawResult.matched &&
+          rawResult.nearLandmark &&
+          rawResult.farLandmark
+        ) {
+          const visualCheck = await verifyCompareVisualMatch(
+            normalizedRef,
+            normalizedTrial,
+            rawResult.nearLandmark,
+            rawResult.farLandmark
+          );
+
+          if (
+            !visualCheck.anchorsMatch ||
+            (guidance.cueId === 'HOLD_CLOSE' && !visualCheck.holdCloseAllowed)
+          ) {
+            const rejectNote =
+              visualCheck.reason ??
+              'Visual verification rejected a false landmark match.';
+            rawResult = {
+              ...rawResult,
+              matched: false,
+              nearLandmark: null,
+              farLandmark: null,
+              explanation:
+                'Could not visually verify the same static landmarks in this view. Align closer with the reference ghost overlay and retry.',
+              validationNotes: [
+                ...(rawResult.validationNotes ?? []),
+                rejectNote,
+              ],
+            };
+            guidance = evaluateQualitativeGeometry({
+              referenceImage: rawResult.referenceImage,
+              trialImage: rawResult.trialImage,
+              nearLandmark: null,
+              farLandmark: null,
+            });
+          }
+        }
+
         const result = {
           ...rawResult,
           guidance,

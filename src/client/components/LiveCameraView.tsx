@@ -1,6 +1,12 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import type { GuidanceCueId } from '../../shared/geometry';
-import type { LandmarkCorrespondence } from '../../shared/types';
+import type {
+  GuidanceCueId,
+  QualitativeGeometryResult,
+} from '../../shared/geometry';
+import type {
+  CompareResponse,
+  LandmarkCorrespondence,
+} from '../../shared/types';
 import {
   DEFAULT_GUIDANCE_LANGUAGE,
   getLocalizedGuidanceCopy,
@@ -35,10 +41,78 @@ interface LiveCameraViewProps {
   onExit: () => void;
 }
 
+type LiveGroundPhase = 'idle' | 'grounding' | 'grounded' | 'no-match' | 'error';
+
+const LIVE_GROUND_MIN_GAP_MS = 1500;
+const LIVE_GROUND_RETRY_AFTER_FALLBACK_MS = 1800;
+const LIVE_GROUND_RETRY_NO_MATCH_MS = 2200;
+const LIVE_GROUND_RETRY_ERROR_MS = 3500;
+const CAMERA_SETTLE_DELAY_MS = 150;
+const LIVE_GROUND_MAX_DIM = 640;
+const LIVE_GROUND_JPEG_QUALITY = 0.72;
+
+async function downscaleBlobForLive(
+  sourceBlob: Blob,
+  maxDimension = LIVE_GROUND_MAX_DIM,
+  quality = LIVE_GROUND_JPEG_QUALITY
+): Promise<Blob> {
+  try {
+    let drawSource: CanvasImageSource | null = null;
+    let width = 0;
+    let height = 0;
+    let cleanup: (() => void) | undefined;
+
+    if (typeof createImageBitmap === 'function') {
+      const bitmap = await createImageBitmap(sourceBlob);
+      drawSource = bitmap;
+      width = bitmap.width;
+      height = bitmap.height;
+      cleanup = () => bitmap.close();
+    } else {
+      const url = URL.createObjectURL(sourceBlob);
+      try {
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error('decode failed'));
+          el.src = url;
+        });
+        drawSource = img;
+        width = img.naturalWidth;
+        height = img.naturalHeight;
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
+
+    try {
+      if (!drawSource || width <= 0 || height <= 0) return sourceBlob;
+      const scale = Math.min(1, maxDimension / Math.max(width, height));
+      if (scale >= 0.98) return sourceBlob;
+      const targetW = Math.max(1, Math.round(width * scale));
+      const targetH = Math.max(1, Math.round(height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return sourceBlob;
+      ctx.drawImage(drawSource, 0, 0, targetW, targetH);
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob((b) => resolve(b), 'image/jpeg', quality)
+      );
+      return blob ?? sourceBlob;
+    } finally {
+      cleanup?.();
+    }
+  } catch {
+    return sourceBlob;
+  }
+}
+
 export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
   mode,
   referencePhoto,
-  lastAnalyzedTrialPhoto,
+  lastAnalyzedTrialPhoto: _lastAnalyzedTrialPhoto,
   nearLandmark,
   farLandmark,
   lastCueHeadline,
@@ -55,6 +129,7 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
   const opacitySliderId = useId();
   const zoomSliderId = useId();
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const ghostImgRef = useRef<HTMLImageElement | null>(null);
   const controllerRef = useRef<ReturnType<typeof createLiveCameraController> | null>(null);
   const [camState, setCamState] = useState<LiveCameraState>({
     status: 'idle',
@@ -70,9 +145,23 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
   const [captureError, setCaptureError] = useState<string | null>(null);
   const [isCapturing, setIsCapturing] = useState(false);
   const [trackingPausedByUser, setTrackingPausedByUser] = useState(false);
+  const [groundPhase, setGroundPhase] = useState<LiveGroundPhase>('idle');
+  const [groundMessage, setGroundMessage] = useState<string | null>(null);
+  const [groundedNear, setGroundedNear] = useState<LandmarkCorrespondence | null>(null);
+  const [groundedFar, setGroundedFar] = useState<LandmarkCorrespondence | null>(null);
+  const [groundedGuidance, setGroundedGuidance] =
+    useState<QualitativeGeometryResult | null>(null);
+
   const trackerRef = useRef<ReturnType<typeof createContinuousTrackerController> | null>(null);
   const voiceCbRef = useRef({ onStableVoiceCue, onTrackingLost });
   voiceCbRef.current = { onStableVoiceCue, onTrackingLost };
+  const groundAbortRef = useRef<AbortController | null>(null);
+  const groundSeqRef = useRef(0);
+  const regroundTimerRef = useRef<number | null>(null);
+  const lastGroundAtRef = useRef(0);
+  const lastGeminiSpokenCueRef = useRef<GuidanceCueId | null>(null);
+  const runLiveGroundRef = useRef<() => Promise<void>>(async () => {});
+  const compactRefCacheRef = useRef<{ previewUrl: string; blob: Blob } | null>(null);
 
   const [trackDiag, setTrackDiag] = useState<ContinuousTrackerDiagnostics>({
     state: 'idle',
@@ -86,13 +175,52 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
     trackedFarBox: null,
   });
 
+  const clearGroundedState = () => {
+    setGroundedNear(null);
+    setGroundedFar(null);
+    setGroundedGuidance(null);
+  };
+
+  const cancelPendingGround = () => {
+    groundSeqRef.current += 1;
+    if (regroundTimerRef.current !== null) {
+      window.clearTimeout(regroundTimerRef.current);
+      regroundTimerRef.current = null;
+    }
+    if (groundAbortRef.current) {
+      groundAbortRef.current.abort();
+      groundAbortRef.current = null;
+    }
+  };
+
+  const scheduleReground = (delayMs: number) => {
+    if (regroundTimerRef.current !== null) {
+      window.clearTimeout(regroundTimerRef.current);
+      regroundTimerRef.current = null;
+    }
+    const elapsed = Date.now() - lastGroundAtRef.current;
+    const waitMs = Math.max(delayMs, Math.max(0, LIVE_GROUND_MIN_GAP_MS - elapsed));
+    regroundTimerRef.current = window.setTimeout(() => {
+      regroundTimerRef.current = null;
+      void runLiveGroundRef.current();
+    }, waitMs);
+  };
+
   useEffect(() => {
     const controller = createLiveCameraController(setCamState);
     controllerRef.current = controller;
     const tracker = createContinuousTrackerController({
       onStateChange: setTrackDiag,
-      onStableVoiceCue: (cueId) => voiceCbRef.current.onStableVoiceCue?.(cueId),
-      onTrackingLost: () => voiceCbRef.current.onTrackingLost?.(),
+      onStableVoiceCue: (cueId) => {
+        lastGeminiSpokenCueRef.current = cueId;
+        voiceCbRef.current.onStableVoiceCue?.(cueId);
+      },
+      onTrackingLost: () => {
+        setGroundedNear(null);
+        setGroundedFar(null);
+        setGroundedGuidance(null);
+        voiceCbRef.current.onTrackingLost?.();
+      },
     });
     trackerRef.current = tracker;
     // Auto-start rear camera immediately when entering full-screen camera view
@@ -100,87 +228,250 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
       void controller.start(videoRef.current);
     }
     return () => {
+      cancelPendingGround();
       tracker.stop();
       trackerRef.current = null;
       controller.stop();
       controllerRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     if (camState.status !== 'active' || isAnalyzing) {
+      cancelPendingGround();
       trackerRef.current?.stop();
     }
   }, [camState.status, isAnalyzing]);
 
-  const effectiveNearLandmark: LandmarkCorrespondence | null =
-    nearLandmark ??
-    (referencePhoto
-      ? {
-          label: 'Foreground',
-          referenceBox: { xmin: 240, ymin: 540, xmax: 760, ymax: 880 },
-          trialBox: { xmin: 240, ymin: 540, xmax: 760, ymax: 880 },
-        }
-      : null);
+  const targetAspect =
+    mode === 'handoff-trial' &&
+    referencePhoto &&
+    referencePhoto.width > 0 &&
+    referencePhoto.height > 0
+      ? referencePhoto.width / referencePhoto.height
+      : undefined;
 
-  const effectiveFarLandmark: LandmarkCorrespondence | null =
-    farLandmark ??
-    (referencePhoto
-      ? {
-          label: 'Background',
-          referenceBox: { xmin: 200, ymin: 100, xmax: 800, ymax: 440 },
-          trialBox: { xmin: 200, ymin: 100, xmax: 800, ymax: 440 },
-        }
-      : null);
-
-  const handleStartLocalTracking = async () => {
-    setCaptureError(null);
-    setTrackingPausedByUser(false);
+  const runLiveGround = async () => {
     if (
+      mode !== 'handoff-trial' ||
+      !referencePhoto ||
+      !controllerRef.current ||
       !videoRef.current ||
       !trackerRef.current ||
-      !referencePhoto ||
-      !effectiveNearLandmark ||
-      !effectiveFarLandmark
+      isAnalyzing ||
+      trackingPausedByUser ||
+      videoRef.current.videoWidth <= 0 ||
+      videoRef.current.videoHeight <= 0 ||
+      videoRef.current.readyState < 2
     ) {
       return;
     }
 
-    const seedUrl =
-      nearLandmark && farLandmark && lastAnalyzedTrialPhoto?.previewUrl
-        ? lastAnalyzedTrialPhoto.previewUrl
-        : referencePhoto.previewUrl;
+    cancelPendingGround();
+    trackerRef.current.stop();
+    const seq = ++groundSeqRef.current;
+    const abortController = new AbortController();
+    groundAbortRef.current = abortController;
+    lastGroundAtRef.current = Date.now();
 
-    let seedImg: HTMLImageElement | null = null;
-    if (seedUrl) {
+    setCaptureError(null);
+    setGroundPhase('grounding');
+    setGroundMessage(null);
+
+    let still: CapturedStill | null = null;
+    try {
+      const refBlobPromise =
+        compactRefCacheRef.current?.previewUrl === referencePhoto.previewUrl
+          ? Promise.resolve(compactRefCacheRef.current.blob)
+          : downscaleBlobForLive(referencePhoto.normalizedBlob).then((blob) => {
+              compactRefCacheRef.current = {
+                previewUrl: referencePhoto.previewUrl,
+                blob,
+              };
+              return blob;
+            });
+
+      const [capturedStill, compactRefBlob] = await Promise.all([
+        controllerRef.current.captureStill({
+          targetAspectRatio: targetAspect,
+          maxDimension: LIVE_GROUND_MAX_DIM,
+          quality: LIVE_GROUND_JPEG_QUALITY,
+        }),
+        refBlobPromise,
+      ]);
+      still = capturedStill;
+
+      if (seq !== groundSeqRef.current) {
+        URL.revokeObjectURL(still.previewUrl);
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append('reference', compactRefBlob, 'reference-live.jpg');
+      formData.append('trial', still.blob, 'live-ground.jpg');
+
+      const response = await fetch('/api/compare?mode=live', {
+        method: 'POST',
+        body: formData,
+        signal: abortController.signal,
+      });
+
+      if (seq !== groundSeqRef.current) {
+        URL.revokeObjectURL(still.previewUrl);
+        return;
+      }
+
+      let payload: CompareResponse | null = null;
+      try {
+        payload = (await response.json()) as CompareResponse;
+      } catch {
+        payload = null;
+      }
+
+      if (!response.ok || !payload || !payload.ok) {
+        URL.revokeObjectURL(still.previewUrl);
+        clearGroundedState();
+        setGroundPhase('error');
+        setGroundMessage('Live sync paused — tap Re-lock');
+        scheduleReground(LIVE_GROUND_RETRY_ERROR_MS);
+        return;
+      }
+
+      if (
+        !payload.matched ||
+        !payload.nearLandmark ||
+        !payload.farLandmark ||
+        !payload.guidance
+      ) {
+        URL.revokeObjectURL(still.previewUrl);
+        clearGroundedState();
+        setGroundPhase('no-match');
+        setGroundMessage('Align with ghost overlay to lock');
+        scheduleReground(LIVE_GROUND_RETRY_NO_MATCH_MS);
+        return;
+      }
+
+      setGroundedNear(payload.nearLandmark);
+      setGroundedFar(payload.farLandmark);
+      setGroundedGuidance(payload.guidance);
+      setGroundPhase('grounded');
+      setGroundMessage(null);
+
+      // Load the exact captured live frame as KLT seed so local 11Hz tracking locks immediately
+      let seedImg: HTMLImageElement | null = null;
       try {
         seedImg = await new Promise<HTMLImageElement>((resolve, reject) => {
           const el = new Image();
           el.onload = () => resolve(el);
           el.onerror = () => reject(new Error('Seed load failed'));
-          el.src = seedUrl;
+          el.src = still!.previewUrl;
         });
       } catch {
         seedImg = null;
+      } finally {
+        URL.revokeObjectURL(still.previewUrl);
+        still = null;
       }
-    }
 
-    const res = trackerRef.current.start({
-      videoElement: videoRef.current,
-      seedSource: seedImg,
-      referenceImage: {
-        width: referencePhoto.width,
-        height: referencePhoto.height,
-      },
-      nearLandmark: effectiveNearLandmark,
-      farLandmark: effectiveFarLandmark,
-    });
-    if (!res.ok && res.reason) {
-      setCaptureError(res.reason);
+      if (seq !== groundSeqRef.current || !videoRef.current || !trackerRef.current) {
+        return;
+      }
+
+      const refSource =
+        ghostImgRef.current &&
+        ghostImgRef.current.complete &&
+        ghostImgRef.current.naturalWidth > 0
+          ? ghostImgRef.current
+          : null;
+
+      const res = trackerRef.current.start({
+        videoElement: videoRef.current,
+        seedSource: seedImg,
+        referenceSource: refSource,
+        referenceImage: {
+          width: referencePhoto.width,
+          height: referencePhoto.height,
+        },
+        nearLandmark: payload.nearLandmark,
+        farLandmark: payload.farLandmark,
+      });
+
+      if (!res.ok) {
+        // User moved during Gemini roundtrip or live visual check rejected lock:
+        // never speak HOLD_CLOSE on an unverified fallback frame; auto-refresh shortly.
+        const cueId = payload.guidance.cueId;
+        if (
+          !cueId.startsWith('UNCLEAR_') &&
+          cueId !== 'HOLD_CLOSE' &&
+          cueId !== lastGeminiSpokenCueRef.current
+        ) {
+          lastGeminiSpokenCueRef.current = cueId;
+          voiceCbRef.current.onStableVoiceCue?.(cueId);
+        }
+        scheduleReground(LIVE_GROUND_RETRY_AFTER_FALLBACK_MS);
+      }
+    } catch (err) {
+      if (still) {
+        URL.revokeObjectURL(still.previewUrl);
+      }
+      if (
+        seq !== groundSeqRef.current ||
+        (err instanceof DOMException && err.name === 'AbortError')
+      ) {
+        return;
+      }
+      clearGroundedState();
+      setGroundPhase('error');
+      setGroundMessage('Live sync paused — tap Re-lock');
+      scheduleReground(LIVE_GROUND_RETRY_ERROR_MS);
     }
   };
+  runLiveGroundRef.current = runLiveGround;
 
-  // Auto-start real-time local live guidance as soon as the handoff camera is active
+  const handleManualRelock = () => {
+    setCaptureError(null);
+    if (trackingPausedByUser) {
+      setTrackingPausedByUser(false);
+      return;
+    }
+    void runLiveGroundRef.current();
+  };
+
+  // Auto-start inline Gemini live grounding once the handoff camera is active & ready
+  useEffect(() => {
+    if (
+      mode !== 'handoff-trial' ||
+      camState.status !== 'active' ||
+      camState.videoWidth <= 0 ||
+      camState.videoHeight <= 0 ||
+      isAnalyzing ||
+      trackingPausedByUser ||
+      !referencePhoto
+    ) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void runLiveGroundRef.current();
+    }, CAMERA_SETTLE_DELAY_MS);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    mode,
+    camState.status,
+    camState.videoWidth,
+    camState.videoHeight,
+    camState.facingMode,
+    isAnalyzing,
+    trackingPausedByUser,
+    referencePhoto?.previewUrl,
+  ]);
+
+  // Seamlessly re-ground via Gemini whenever local optical flow loses lock during movement/occlusion
   useEffect(() => {
     if (
       mode !== 'handoff-trial' ||
@@ -191,19 +482,15 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
     ) {
       return;
     }
-    if (trackDiag.state === 'idle') {
-      void handleStartLocalTracking();
+    if (
+      trackDiag.state === 'lost' &&
+      groundPhase === 'grounded' &&
+      regroundTimerRef.current === null
+    ) {
+      scheduleReground(850);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    mode,
-    camState.status,
-    isAnalyzing,
-    trackingPausedByUser,
-    referencePhoto?.previewUrl,
-    nearLandmark?.label,
-    farLandmark?.label,
-  ]);
+  }, [trackDiag.state, groundPhase, mode, camState.status, isAnalyzing, trackingPausedByUser]);
 
   const handleStart = async () => {
     setCaptureError(null);
@@ -212,23 +499,48 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
   };
 
   const handleStopAndExit = () => {
+    cancelPendingGround();
     trackerRef.current?.stop();
     controllerRef.current?.stop();
     onExit();
   };
 
-  const targetAspect =
-    mode === 'handoff-trial' &&
-    referencePhoto &&
-    referencePhoto.width > 0 &&
-    referencePhoto.height > 0
-      ? referencePhoto.width / referencePhoto.height
-      : undefined;
+  const activeNearLandmark = groundedNear ?? nearLandmark ?? null;
+  const activeFarLandmark = groundedFar ?? farLandmark ?? null;
+  const liveNearBox =
+    trackDiag.state === 'tracking' && trackDiag.trackedNearBox
+      ? trackDiag.trackedNearBox
+      : groundPhase === 'grounded' && groundedNear
+        ? groundedNear.trialBox
+        : null;
+  const liveFarBox =
+    trackDiag.state === 'tracking' && trackDiag.trackedFarBox
+      ? trackDiag.trackedFarBox
+      : groundPhase === 'grounded' && groundedFar
+        ? groundedFar.trialBox
+        : null;
+
+  const activeGuidance =
+    trackDiag.state === 'tracking' && trackDiag.guidance
+      ? trackDiag.guidance
+      : groundPhase === 'grounded'
+        ? groundedGuidance
+        : null;
+  const activeCueDotColor =
+    activeGuidance?.severity === 'ready'
+      ? '#34c759'
+      : activeGuidance?.severity === 'adjust'
+        ? '#5ac8fa'
+        : '#ff9500';
 
   const captureCurrent = async (action: 'lock' | 'check' | 'save') => {
     if (isCapturing) return;
     setCaptureError(null);
     if (!controllerRef.current) return;
+    if (action === 'check') {
+      cancelPendingGround();
+      trackerRef.current?.stop();
+    }
     setIsCapturing(true);
     try {
       const still = await controllerRef.current.captureStill({
@@ -266,6 +578,7 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
       {/* Translucent ghost reference overlay (full-bleed cover) */}
       {mode === 'handoff-trial' && referencePhoto && camState.status === 'active' && (
         <img
+          ref={ghostImgRef}
           src={referencePhoto.previewUrl}
           alt="Translucent reference guide"
           className="ios-cam-ghost"
@@ -292,12 +605,12 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
           )}
           <line x1="472" y1="500" x2="528" y2="500" stroke="rgba(255,255,255,0.75)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
           <line x1="500" y1="472" x2="500" y2="528" stroke="rgba(255,255,255,0.75)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" />
-          {mode === 'handoff-trial' && nearLandmark && (
+          {mode === 'handoff-trial' && activeNearLandmark && (
             <rect
-              x={nearLandmark.referenceBox.xmin}
-              y={nearLandmark.referenceBox.ymin}
-              width={nearLandmark.referenceBox.xmax - nearLandmark.referenceBox.xmin}
-              height={nearLandmark.referenceBox.ymax - nearLandmark.referenceBox.ymin}
+              x={activeNearLandmark.referenceBox.xmin}
+              y={activeNearLandmark.referenceBox.ymin}
+              width={activeNearLandmark.referenceBox.xmax - activeNearLandmark.referenceBox.xmin}
+              height={activeNearLandmark.referenceBox.ymax - activeNearLandmark.referenceBox.ymin}
               fill="none"
               stroke="#5AC8FA"
               strokeWidth={2}
@@ -306,12 +619,12 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
               rx={10}
             />
           )}
-          {mode === 'handoff-trial' && farLandmark && (
+          {mode === 'handoff-trial' && activeFarLandmark && (
             <rect
-              x={farLandmark.referenceBox.xmin}
-              y={farLandmark.referenceBox.ymin}
-              width={farLandmark.referenceBox.xmax - farLandmark.referenceBox.xmin}
-              height={farLandmark.referenceBox.ymax - farLandmark.referenceBox.ymin}
+              x={activeFarLandmark.referenceBox.xmin}
+              y={activeFarLandmark.referenceBox.ymin}
+              width={activeFarLandmark.referenceBox.xmax - activeFarLandmark.referenceBox.xmin}
+              height={activeFarLandmark.referenceBox.ymax - activeFarLandmark.referenceBox.ymin}
               fill="none"
               stroke="#FFD60A"
               strokeWidth={2}
@@ -320,36 +633,32 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
               rx={10}
             />
           )}
-          {mode === 'handoff-trial' &&
-            trackDiag.state === 'tracking' &&
-            trackDiag.trackedNearBox && (
-              <rect
-                x={trackDiag.trackedNearBox.xmin}
-                y={trackDiag.trackedNearBox.ymin}
-                width={trackDiag.trackedNearBox.xmax - trackDiag.trackedNearBox.xmin}
-                height={trackDiag.trackedNearBox.ymax - trackDiag.trackedNearBox.ymin}
-                fill="rgba(90, 200, 250, 0.14)"
-                stroke="#5AC8FA"
-                strokeWidth={2.8}
-                vectorEffect="non-scaling-stroke"
-                rx={10}
-              />
-            )}
-          {mode === 'handoff-trial' &&
-            trackDiag.state === 'tracking' &&
-            trackDiag.trackedFarBox && (
-              <rect
-                x={trackDiag.trackedFarBox.xmin}
-                y={trackDiag.trackedFarBox.ymin}
-                width={trackDiag.trackedFarBox.xmax - trackDiag.trackedFarBox.xmin}
-                height={trackDiag.trackedFarBox.ymax - trackDiag.trackedFarBox.ymin}
-                fill="rgba(255, 214, 10, 0.14)"
-                stroke="#FFD60A"
-                strokeWidth={2.8}
-                vectorEffect="non-scaling-stroke"
-                rx={10}
-              />
-            )}
+          {mode === 'handoff-trial' && liveNearBox && (
+            <rect
+              x={liveNearBox.xmin}
+              y={liveNearBox.ymin}
+              width={liveNearBox.xmax - liveNearBox.xmin}
+              height={liveNearBox.ymax - liveNearBox.ymin}
+              fill="rgba(90, 200, 250, 0.14)"
+              stroke="#5AC8FA"
+              strokeWidth={2.8}
+              vectorEffect="non-scaling-stroke"
+              rx={10}
+            />
+          )}
+          {mode === 'handoff-trial' && liveFarBox && (
+            <rect
+              x={liveFarBox.xmin}
+              y={liveFarBox.ymin}
+              width={liveFarBox.xmax - liveFarBox.xmin}
+              height={liveFarBox.ymax - liveFarBox.ymin}
+              fill="rgba(255, 214, 10, 0.14)"
+              stroke="#FFD60A"
+              strokeWidth={2.8}
+              vectorEffect="non-scaling-stroke"
+              rx={10}
+            />
+          )}
         </svg>
       )}
 
@@ -393,6 +702,7 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
                 type="button"
                 className="ios-glass-circle"
                 onClick={() => {
+                  cancelPendingGround();
                   trackerRef.current?.stop();
                   void controllerRef.current?.switchCamera();
                 }}
@@ -415,7 +725,11 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
       {mode === 'handoff-trial' &&
         (trackDiag.state === 'tracking' && trackDiag.guidance ? (
           <div className="ios-cam-cue-pill" role="status">
-            <span className="ios-cam-cue-dot" aria-hidden="true" style={{ background: '#34c759' }} />
+            <span
+              className="ios-cam-cue-dot"
+              aria-hidden="true"
+              style={{ background: activeCueDotColor }}
+            />
             <span>
               {getLocalizedGuidanceCopy(trackDiag.guidance.cueId, guidanceLanguage).headline}{' '}
               <em style={{ opacity: 0.72, fontStyle: 'normal', fontSize: '0.78em' }}>
@@ -423,10 +737,29 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
               </em>
             </span>
           </div>
-        ) : trackDiag.state === 'lost' ? (
+        ) : groundPhase === 'no-match' || groundPhase === 'error' ? (
           <div className="ios-cam-cue-pill" role="status">
             <span className="ios-cam-cue-dot" aria-hidden="true" style={{ background: '#ff9500' }} />
-            <span>Tracking lost — tap shutter to re-analyze</span>
+            <span>{groundMessage ?? 'Align with ghost overlay to lock'}</span>
+          </div>
+        ) : groundPhase === 'grounded' && activeGuidance && !trackingPausedByUser ? (
+          <div className="ios-cam-cue-pill" role="status">
+            <span
+              className="ios-cam-cue-dot"
+              aria-hidden="true"
+              style={{ background: activeCueDotColor }}
+            />
+            <span>
+              {getLocalizedGuidanceCopy(activeGuidance.cueId, guidanceLanguage).headline}{' '}
+              <em style={{ opacity: 0.72, fontStyle: 'normal', fontSize: '0.78em' }}>
+                · Live
+              </em>
+            </span>
+          </div>
+        ) : groundPhase === 'grounding' ? (
+          <div className="ios-cam-cue-pill" role="status">
+            <span className="ios-cam-cue-dot" aria-hidden="true" style={{ background: '#5ac8fa' }} />
+            <span>Locking onto scene…</span>
           </div>
         ) : (
           lastCueHeadline && (
@@ -525,46 +858,60 @@ export const LiveCameraView: React.FC<LiveCameraViewProps> = ({
             )}
 
             {mode === 'handoff-trial' && referencePhoto && (
-              trackDiag.state === 'tracking' ? (
+              trackingPausedByUser ? (
+                <button
+                  type="button"
+                  className="ios-glass-pill-btn"
+                  disabled={isAnalyzing || isCapturing}
+                  onClick={handleManualRelock}
+                >
+                  Start Live
+                </button>
+              ) : trackDiag.state === 'tracking' ? (
                 <button
                   type="button"
                   className="ios-glass-pill-btn"
                   onClick={() => {
                     setTrackingPausedByUser(true);
+                    cancelPendingGround();
                     trackerRef.current?.stop();
                   }}
                 >
                   Live · {trackDiag.fps > 0 ? `${trackDiag.fps.toFixed(0)} fps` : 'On'}
                 </button>
-              ) : trackDiag.state === 'lost' ? (
+              ) : groundPhase === 'grounding' ? (
                 <button
                   type="button"
-                  className="ios-white-pill-btn"
-                  disabled={isAnalyzing || isCapturing}
-                  onClick={() => void handleStartLocalTracking()}
+                  className="ios-glass-pill-btn"
+                  onClick={() => {
+                    setTrackingPausedByUser(true);
+                    cancelPendingGround();
+                    trackerRef.current?.stop();
+                    setGroundPhase('idle');
+                  }}
                 >
-                  Re-lock Live
+                  Syncing…
                 </button>
               ) : (
                 <button
                   type="button"
-                  className="ios-glass-pill-btn"
+                  className="ios-white-pill-btn"
                   disabled={isAnalyzing || isCapturing}
-                  onClick={() => void handleStartLocalTracking()}
+                  onClick={handleManualRelock}
                 >
-                  Start Live
+                  Re-lock Live
                 </button>
               )
             )}
           </div>
 
-          <p className="ios-cam-hint">
-            {mode === 'lock-reference'
-              ? 'Frame your shot, then lock'
-              : isAnalyzing
-                ? 'Analyzing framing…'
-                : 'Align ghost overlay, then tap shutter'}
-          </p>
+          {(mode === 'lock-reference' || isAnalyzing) && (
+            <p className="ios-cam-hint">
+              {mode === 'lock-reference'
+                ? 'Frame your shot, then lock'
+                : 'Analyzing framing…'}
+            </p>
+          )}
 
           {/* Apple Camera Shutter Dock */}
           <div className="ios-cam-shutter-dock">

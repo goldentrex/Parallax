@@ -32,9 +32,24 @@ enum ParallaxGeometry {
     // Explicit thresholds tuned for two-depth handheld photography
     static let depthRatioThreshold: Double = 0.06
     static let zoomScaleThreshold: Double = 0.07
-    static let centerShiftThreshold: Double = 70.0 // out of 1000 normalized units (7% of frame)
+    static let centerShiftThreshold: Double = 65.0 // out of 1000 normalized units (6.5% of frame)
+    static let minAnchorIoUForClose: Double = 0.55
     static let minNearScale: Double = 0.15
     static let maxNearScale: Double = 6.0
+
+    static func computeBoxIoU(_ a: NormalizedBox, _ b: NormalizedBox) -> Double {
+        let interYmin = max(a.ymin, b.ymin)
+        let interXmin = max(a.xmin, b.xmin)
+        let interYmax = min(a.ymax, b.ymax)
+        let interXmax = min(a.xmax, b.xmax)
+        let interH = max(0.0, interYmax - interYmin)
+        let interW = max(0.0, interXmax - interXmin)
+        let interArea = interW * interH
+        let areaA = a.width * a.height
+        let areaB = b.width * b.height
+        let union = areaA + areaB - interArea
+        return union > 0 ? interArea / union : 0
+    }
 
     /// Computes apparent size S = trial / reference for a confirmed landmark correspondence.
     static func scaleRatio(for landmark: LandmarkCorrespondence) -> Double? {
@@ -65,6 +80,8 @@ enum ParallaxGeometry {
         let farShiftY = far.trialBox.centerY - far.referenceBox.centerY
         let avgShiftX = (nearShiftX + farShiftX) * 0.5
         let avgShiftY = (nearShiftY + farShiftY) * 0.5
+        let maxAnchorShift = max(hypot(nearShiftX, nearShiftY), hypot(farShiftX, farShiftY))
+        let meanIoU = (computeBoxIoU(near.referenceBox, near.trialBox) + computeBoxIoU(far.referenceBox, far.trialBox)) * 0.5
 
         var calibratedEstimate: CalibratedEstimate? = nil
         var fallbackReason: String? = nil
@@ -89,6 +106,8 @@ enum ParallaxGeometry {
             depthRatio: depthRatio,
             avgShiftX: avgShiftX,
             avgShiftY: avgShiftY,
+            maxAnchorShift: maxAnchorShift,
+            meanIoU: meanIoU,
             calibrated: calibratedEstimate,
             language: language
         )
@@ -189,6 +208,8 @@ enum ParallaxGeometry {
         depthRatio: Double,
         avgShiftX: Double,
         avgShiftY: Double,
+        maxAnchorShift: Double,
+        meanIoU: Double,
         calibrated: CalibratedEstimate?,
         language: GuidanceLanguage
     ) -> GuidanceCue {
@@ -466,8 +487,40 @@ enum ParallaxGeometry {
             )
         }
 
-        // 4. Scale matches — require overlay position agreement before saying "Hold there"
-        if abs(avgShiftX) > centerShiftThreshold || abs(avgShiftY) > centerShiftThreshold {
+        // 4. Scale matches — require both center agreement AND anchor IoU overlap before saying "Hold there"
+        let isPositionAligned = maxAnchorShift <= centerShiftThreshold && meanIoU >= minAnchorIoUForClose
+        if !isPositionAligned {
+            // If near and far anchors shifted in opposite directions so avgShift ≈ 0 (e.g., lateral sidestep or mismatch),
+            // do not emit a false "Hold there" or a bogus 0% pan cue.
+            if hypot(avgShiftX, avgShiftY) < 15.0 {
+                let (headline, detail, spoken): (String, String, String)
+                switch language {
+                case .americanEnglish:
+                    headline = "Align with ghost overlay"
+                    detail = "Near and far landmarks shifted in opposite directions — step back into line and recheck."
+                    spoken = "Line up with the reference overlay."
+                case .chinese:
+                    headline = "请对准参考半透明图"
+                    detail = "前景与背景参照物偏移方向相反，请调整站位后重试。"
+                    spoken = "请先对准参考图。"
+                case .french:
+                    headline = "Alignez sur le calque"
+                    detail = "Les repères se sont décalés en sens opposés — repositionnez-vous et revérifiez."
+                    spoken = "Alignez-vous sur le calque de référence."
+                case .singlish:
+                    headline = "Line up with ghost outline"
+                    detail = "Foreground and background shifted opposite ways — adjust spot and check again."
+                    spoken = "Line up with the ghost outline first lah."
+                }
+                return GuidanceCue(
+                    direction: .unclear,
+                    headline: headline,
+                    detail: detail,
+                    spokenPhrase: spoken,
+                    isAligned: false,
+                    source: .gemini
+                )
+            }
             if abs(avgShiftX) >= abs(avgShiftY) {
                 // If scene landmarks appear shifted to the RIGHT in trial, camera pointed/moved LEFT -> pan/step right
                 let moveRight = avgShiftX < 0
@@ -573,7 +626,29 @@ enum ParallaxGeometry {
         let yawErrorDegrees: Float
         /// Pitch error in degrees (+ = tilt up to match reference)
         let pitchErrorDegrees: Float
+        /// Roll error in degrees (+ = roll clockwise to level with reference)
+        let rollErrorDegrees: Float
         let cue: GuidanceCue
+
+        init(
+            rightMeters: Float,
+            upMeters: Float,
+            forwardMeters: Float,
+            totalDistanceMeters: Float,
+            yawErrorDegrees: Float,
+            pitchErrorDegrees: Float,
+            rollErrorDegrees: Float = 0,
+            cue: GuidanceCue
+        ) {
+            self.rightMeters = rightMeters
+            self.upMeters = upMeters
+            self.forwardMeters = forwardMeters
+            self.totalDistanceMeters = totalDistanceMeters
+            self.yawErrorDegrees = yawErrorDegrees
+            self.pitchErrorDegrees = pitchErrorDegrees
+            self.rollErrorDegrees = rollErrorDegrees
+            self.cue = cue
+        }
     }
 
     /// Computes translation & orientation cues in the current portrait camera frame.
@@ -599,15 +674,19 @@ enum ParallaxGeometry {
             SIMD3<Float>(relTransform.columns.1.x, relTransform.columns.1.y, relTransform.columns.1.z),
             SIMD3<Float>(relTransform.columns.2.x, relTransform.columns.2.y, relTransform.columns.2.z)
         )
-        // Reference optical axis (0, 0, -1) expressed in current portrait camera frame
+        // Reference optical axis (0, 0, -1) and up axis (0, 1, 0) expressed in current portrait camera frame
         let refFwdInCur = relRot * SIMD3<Float>(0, 0, -1)
+        let refUpInCur = relRot * SIMD3<Float>(0, 1, 0)
         let yawRad = atan2(refFwdInCur.x, -refFwdInCur.z)
         let pitchRad = atan2(refFwdInCur.y, hypot(refFwdInCur.x, -refFwdInCur.z))
+        let rollRad = atan2(refUpInCur.x, refUpInCur.y)
         let yawDeg = yawRad * 180.0 / .pi
         let pitchDeg = pitchRad * 180.0 / .pi
+        let rollDeg = rollRad * 180.0 / .pi
 
         let posTol: Float = 0.08 // 8 cm
         let angleTol: Float = 6.0 // 6 degrees
+        let rollTol: Float = 6.0 // 6 degrees
 
         let cue: GuidanceCue
         if totalDist > posTol {
@@ -853,6 +932,35 @@ enum ParallaxGeometry {
                     source: .arkit
                 )
             }
+        } else if abs(rollDeg) > rollTol {
+            let rollRight = rollDeg > 0
+            let (headline, detail, spoken): (String, String, String)
+            switch language {
+            case .americanEnglish:
+                headline = rollRight ? "Level phone slightly right" : "Level phone slightly left"
+                detail = "Position and aim are locked — level the horizon to match reference"
+                spoken = rollRight ? "Tilt phone level to the right." : "Tilt phone level to the left."
+            case .chinese:
+                headline = rollRight ? "手机稍微向右回正" : "手机稍微向左回正"
+                detail = "机位与方向已锁定 — 请将画面水平回正"
+                spoken = rollRight ? "手机稍微向右回正。" : "手机稍微向左回正。"
+            case .french:
+                headline = rollRight ? "Redressez légèrement à droite" : "Redressez légèrement à gauche"
+                detail = "Position verrouillée — mettez l'horizon de niveau"
+                spoken = rollRight ? "Redressez légèrement à droite." : "Redressez légèrement à gauche."
+            case .singlish:
+                headline = rollRight ? "Level phone right a bit lah" : "Level phone left a bit lah"
+                detail = "Spot locked — straighten the phone to match ghost outline"
+                spoken = rollRight ? "Straighten phone right a bit lah." : "Straighten phone left a bit lah."
+            }
+            cue = GuidanceCue(
+                direction: rollRight ? .rollRight : .rollLeft,
+                headline: headline,
+                detail: detail,
+                spokenPhrase: spoken,
+                isAligned: false,
+                source: .arkit
+            )
         } else {
             let (headline, detail, spoken): (String, String, String)
             switch language {
@@ -890,6 +998,7 @@ enum ParallaxGeometry {
             totalDistanceMeters: totalDist,
             yawErrorDegrees: yawDeg,
             pitchErrorDegrees: pitchDeg,
+            rollErrorDegrees: rollDeg,
             cue: cue
         )
     }

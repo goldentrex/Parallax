@@ -114,6 +114,8 @@ enum GuidanceDirection: String, Equatable, Sendable {
     case panRight
     case tiltUp
     case tiltDown
+    case rollLeft
+    case rollRight
     case unclear
 
     /// Maps to the approved server-side `/api/voice/cue` allowlist (Gemini 3.8 TTS).
@@ -129,7 +131,7 @@ enum GuidanceDirection: String, Equatable, Sendable {
         case .tiltUp: return "REFRAME_UP"
         case .tiltDown: return "REFRAME_DOWN"
         case .unclear: return "UNCLEAR_MISSING_ANCHOR"
-        case .stepLeft, .stepRight, .raiseCamera, .lowerCamera:
+        case .stepLeft, .stepRight, .raiseCamera, .lowerCamera, .rollLeft, .rollRight:
             return nil
         }
     }

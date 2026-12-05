@@ -177,4 +177,46 @@ final class ParallaxGeometryTests: XCTestCase {
         XCTAssertTrue(arFr.cue.headline.contains("Avancez"))
         XCTAssertTrue(arSg.cue.headline.contains("lah"))
     }
+
+    func testOppositeAnchorShiftDoesNotReturnHoldThere() {
+        let near = LandmarkCorrespondence(
+            label: "lamp",
+            referenceBox: NormalizedBox(ymin: 500, xmin: 200, ymax: 700, xmax: 350),
+            trialBox: NormalizedBox(ymin: 500, xmin: 320, ymax: 700, xmax: 470) // +120 X
+        )
+        let far = LandmarkCorrespondence(
+            label: "doorway",
+            referenceBox: NormalizedBox(ymin: 150, xmin: 500, ymax: 450, xmax: 700),
+            trialBox: NormalizedBox(ymin: 150, xmin: 380, ymax: 450, xmax: 580) // -120 X
+        )
+
+        let analysis = ParallaxGeometry.analyze(near: near, far: far)
+        XCTAssertNotNil(analysis)
+        XCTAssertFalse(analysis?.cue.isAligned ?? true)
+        XCTAssertEqual(analysis?.cue.direction, .unclear)
+    }
+
+    func testARKitRollMisalignmentBlocksHoldThere() {
+        // Same position and optical axis (-Z), but rolled 18 degrees around Z
+        let refView = matrix_identity_float4x4
+        let angle: Float = 18.0 * .pi / 180.0
+        let c = cos(angle)
+        let s = sin(angle)
+        let curView = simd_float4x4(columns: (
+            SIMD4<Float>(c, s, 0, 0),
+            SIMD4<Float>(-s, c, 0, 0),
+            SIMD4<Float>(0, 0, 1, 0),
+            SIMD4<Float>(0, 0, 0, 1)
+        ))
+
+        let delta = ParallaxGeometry.arPoseDelta(
+            referenceWorldPosition: SIMD3<Float>(0, 0, 0),
+            referencePortraitViewMatrix: refView,
+            currentPortraitViewMatrix: curView
+        )
+
+        XCTAssertFalse(delta.cue.isAligned)
+        XCTAssertTrue(delta.cue.direction == .rollLeft || delta.cue.direction == .rollRight)
+        XCTAssertGreaterThan(abs(delta.rollErrorDegrees), 15.0)
+    }
 }

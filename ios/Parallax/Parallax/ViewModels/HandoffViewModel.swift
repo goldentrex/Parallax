@@ -62,6 +62,8 @@ final class HandoffViewModel: ObservableObject {
     private var healthTask: Task<Void, Never>?
     private var cancellables = Set<AnyCancellable>()
     private var wasAligned: Bool = false
+    private var consecutiveAlignedFrames: Int = 0
+    private let requiredAlignedFrames: Int = 3
 
     private static let serverURLKey = "parallax.serverBaseURL"
     private static let guidanceLanguageKey = "parallax.guidanceLanguage"
@@ -98,17 +100,24 @@ final class HandoffViewModel: ObservableObject {
                 guard let self, self.stage == .liveGuidance else { return }
                 guard let delta else {
                     self.wasAligned = false
+                    self.consecutiveAlignedFrames = 0
                     return
                 }
-                if delta.cue.isAligned && !self.wasAligned {
+                if delta.cue.isAligned {
+                    self.consecutiveAlignedFrames += 1
+                } else {
+                    self.consecutiveAlignedFrames = 0
+                    self.wasAligned = false
+                }
+                let stableAligned = self.consecutiveAlignedFrames >= self.requiredAlignedFrames
+                if stableAligned && !self.wasAligned {
                     let gen = UINotificationFeedbackGenerator()
                     gen.notificationOccurred(.success)
                     self.wasAligned = true
-                } else if !delta.cue.isAligned {
-                    self.wasAligned = false
                 }
-                // Speak AR cues via Gemini TTS when mapped, with instant on-device fallback
-                if self.voiceManager.isEnabled {
+                // Speak AR cues via Gemini TTS when mapped, with instant on-device fallback.
+                // Require consecutive aligned frames before speaking "Hold there" to avoid transient relocalization false positives.
+                if self.voiceManager.isEnabled && (!delta.cue.isAligned || stableAligned) {
                     self.voiceManager.speakIfNeeded(
                         delta.cue.spokenPhrase,
                         cueId: delta.cue.direction.serverCueId,
@@ -191,6 +200,7 @@ final class HandoffViewModel: ObservableObject {
         latestGeometry = nil
         geminiError = nil
         wasAligned = false
+        consecutiveAlignedFrames = 0
 
         arManager.setReferencePose(
             worldPosition: ref.arWorldPosition,
@@ -296,6 +306,7 @@ final class HandoffViewModel: ObservableObject {
         latestGeometry = nil
         geminiError = nil
         wasAligned = false
+        consecutiveAlignedFrames = 0
         arManager.setReferencePose(worldPosition: nil, portraitViewMatrix: nil)
         withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
             stage = .lockReference

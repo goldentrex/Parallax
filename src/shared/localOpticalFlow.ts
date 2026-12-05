@@ -2,6 +2,7 @@ import {
   evaluateQualitativeGeometry,
   type QualitativeGeometryResult,
 } from './geometry.js';
+import { verifyVisualCorrespondence } from './visualVerification.js';
 import type {
   ImageDimensions,
   LandmarkCorrespondence,
@@ -35,6 +36,8 @@ export interface TrackKltOptions {
 
 export interface LocalParallaxTrackerSeed {
   seedGray: Float32Array;
+  /** Optional grayscale reference photo at the same `width × height` for direct visual verification of HOLD_CLOSE. */
+  referenceGray?: Float32Array | null;
   width: number;
   height: number;
   referenceImage: ImageDimensions;
@@ -936,6 +939,7 @@ export function createLocalParallaxTracker(
 ): CreateLocalParallaxTrackerResult {
   const {
     seedGray,
+    referenceGray,
     width,
     height,
     referenceImage,
@@ -974,6 +978,10 @@ export function createLocalParallaxTracker(
   }
 
   const seedFrameCopy = new Float32Array(seedGray);
+  const refFrameCopy =
+    referenceGray && referenceGray.length >= width * height
+      ? new Float32Array(referenceGray)
+      : null;
   let prevGray = new Float32Array(seedGray);
 
   const nearPoints: SeededPoint[] = nearCorners.map((c) => ({
@@ -1016,6 +1024,7 @@ export function createLocalParallaxTracker(
   let isFirstStep = true;
   let isLost = false;
   let lostReason = '';
+  let stepCount = 0;
 
   // 2-tick cue hysteresis state
   let stableGuidance: QualitativeGeometryResult | null = null;
@@ -1169,6 +1178,45 @@ export function createLocalParallaxTracker(
           inliersFar: farEst.inliers,
           stepMs: nowMs() - t0,
         };
+      }
+
+      stepCount += 1;
+      // Direct visual verification against the reference photo:
+      // Always verify before claiming HOLD_CLOSE, and periodically check anchor appearance
+      // to catch KLT drift onto unrelated textures.
+      if (refFrameCopy && (rawGuidance.cueId === 'HOLD_CLOSE' || stepCount % 4 === 0)) {
+        const visual = verifyVisualCorrespondence({
+          refGray: refFrameCopy,
+          refWidth: width,
+          refHeight: height,
+          trialGray: currGray,
+          trialWidth: width,
+          trialHeight: height,
+          nearRefBox: exactNearRefBox,
+          nearTrialBox: smoothedNearBox,
+          farRefBox: exactFarRefBox,
+          farTrialBox: smoothedFarBox,
+        });
+
+        if (
+          !visual.anchorsMatch ||
+          (rawGuidance.cueId === 'HOLD_CLOSE' && !visual.holdCloseAllowed)
+        ) {
+          isLost = true;
+          lostReason =
+            visual.reason ||
+            'Live view does not visually match the reference photo yet. Re-locking…';
+          return {
+            state: 'lost',
+            reason: lostReason,
+            guidance: null,
+            trackedNearBox: null,
+            trackedFarBox: null,
+            inliersNear: nearEst.inliers,
+            inliersFar: farEst.inliers,
+            stepMs: nowMs() - t0,
+          };
+        }
       }
 
       // 2-tick cue hysteresis for stable discrete cue transitions while keeping measurements live

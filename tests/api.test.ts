@@ -232,4 +232,81 @@ describe('Parallax M1 API routes', () => {
     expect(ttsFailRes.body.code).toBe('GEMINI_UNAVAILABLE');
     expect(ttsFailRes.headers['cache-control']).toContain('no-store');
   });
+
+  it('rejects hallucinated HOLD_CLOSE matches via server-side visual verification when images differ', async () => {
+    const makePatternJpeg = async (phase: number): Promise<Buffer> => {
+      const w = 240;
+      const h = 180;
+      const raw = Buffer.alloc(w * h * 3);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const val = Math.max(
+            0,
+            Math.min(
+              255,
+              Math.round(
+                128 +
+                  70 * Math.sin((x + phase * 37) * 0.17) * Math.cos((y + phase * 23) * 0.13) +
+                  40 * Math.sin(x * 0.29 - y * 0.21 + phase * 3.1)
+              )
+            )
+          );
+          const o = (y * w + x) * 3;
+          raw[o] = val;
+          raw[o + 1] = val;
+          raw[o + 2] = val;
+        }
+      }
+      return sharp(raw, { raw: { width: w, height: h, channels: 3 } })
+        .jpeg({ quality: 90 })
+        .toBuffer();
+    };
+
+    const hallucinatingGemini: GeminiService = {
+      async compareTwoPhotos(ref, trial) {
+        // Simulates VLM coordinate-copying bias returning identical boxes on two unrelated photos
+        return {
+          ok: true,
+          matched: true,
+          explanation: 'Hallucinated match.',
+          model: 'gemini-4-hydrogen',
+          backend: 'enterprise',
+          referenceImage: { width: ref.width, height: ref.height },
+          trialImage: { width: trial.width, height: trial.height },
+          nearLandmark: {
+            label: 'Foreground table corner',
+            referenceBox: { ymin: 480, xmin: 120, ymax: 820, xmax: 380 },
+            trialBox: { ymin: 480, xmin: 120, ymax: 820, xmax: 380 },
+          },
+          farLandmark: {
+            label: 'Background bookshelf',
+            referenceBox: { ymin: 140, xmin: 580, ymax: 440, xmax: 860 },
+            trialBox: { ymin: 140, xmin: 580, ymax: 440, xmax: 860 },
+          },
+        };
+      },
+      async runTtsSmokeCheck() {
+        throw new Error('Not used');
+      },
+    };
+
+    const app = createApp({
+      config: loadConfig({}),
+      gemini: hallucinatingGemini,
+      logSink: () => {},
+    });
+
+    const refBuf = await makePatternJpeg(0);
+    const differentTrialBuf = await makePatternJpeg(5);
+
+    const res = await request(app)
+      .post('/api/compare')
+      .attach('reference', refBuf, { filename: 'ref.jpg', contentType: 'image/jpeg' })
+      .attach('trial', differentTrialBuf, { filename: 'trial.jpg', contentType: 'image/jpeg' });
+
+    expect(res.status).toBe(200);
+    expect(res.body.matched).toBe(false);
+    expect(res.body.guidance.cueId).not.toBe('HOLD_CLOSE');
+    expect(res.body.validationNotes?.length).toBeGreaterThan(0);
+  });
 });

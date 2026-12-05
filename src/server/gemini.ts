@@ -1,4 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { z } from 'zod';
 import type { ServerConfig } from './config.js';
 import type { NormalizedImage } from './imageNormalize.js';
@@ -29,6 +29,7 @@ STRICT EXCLUSION RULES:
 - NEVER select people, faces, hands, clothing, hair, pets, or any subject whose pose or presence may change between shots. A person may enter the frame or change pose between Image 1 and Image 2—ignore them completely.
 - NEVER select moving props, swaying foliage, vehicles in traffic, clouds, water ripples, shadows, mirror/glass reflections, or specular glare.
 - NEVER select an object or region that is cut off / clipped by any border of Image 1 or Image 2. Both boxes for each landmark must lie cleanly inside the frame (strictly inside [5, 995]) and enclose the exact same physical object/feature in both images.
+- NEVER guess, hallucinate, or copy Image 1 box coordinates into Image 2 when Image 2 is pointing at a different area, a different room/angle, or far away from the reference scene. Only set "matched": true when you can clearly verify the EXACT SAME physical near and far objects in both photos.
 - Return 2D bounding boxes as [ymin, xmin, ymax, xmax] scaled to [0, 1000] relative to each image's dimensions, with ymin < ymax and xmin < xmax.
 
 If both a valid near static landmark and a valid far static landmark with visible depth separation cannot be reliably matched across both images, set "matched" to false and provide a clear, concise user-facing "explanation" stating why (for example: different scenes, background landmark obscured, only people visible, or candidate anchor clipped at the frame edge).`;
@@ -139,10 +140,16 @@ export class GeminiUnusableResultError extends Error {
   }
 }
 
+export interface CompareTwoPhotosOptions {
+  /** Use the lowest-latency model, timeout, and failover budget for live viewfinder locking. */
+  fast?: boolean;
+}
+
 export interface GeminiService {
   compareTwoPhotos(
     reference: NormalizedImage,
-    trial: NormalizedImage
+    trial: NormalizedImage,
+    options?: CompareTwoPhotosOptions
   ): Promise<CompareSuccessResponse>;
   runTtsSmokeCheck(): Promise<TtsSmokeResponse>;
   synthesizePhrase?(
@@ -343,6 +350,15 @@ export function createGeminiService(config: ServerConfig): GeminiService {
       ...(apiVersion ? { httpOptions: { apiVersion } } : {}),
     });
 
+  function getThinkingLevel(model: string): ThinkingLevel {
+    if (
+      /gemini-3\.(?:1|5)-flash-lite|gemini-3\.6-flash|gemini-3-flash/i.test(model)
+    ) {
+      return ThinkingLevel.MINIMAL;
+    }
+    return ThinkingLevel.LOW;
+  }
+
   async function callEnterpriseVision(
     model: string,
     location: string,
@@ -351,6 +367,7 @@ export function createGeminiService(config: ServerConfig): GeminiService {
     abortSignal: AbortSignal
   ): Promise<string> {
     const ai = createEnterpriseClient(location);
+    const thinkingLevel = getThinkingLevel(model);
     const response = await ai.models.generateContent({
       model,
       contents: [
@@ -382,6 +399,9 @@ export function createGeminiService(config: ServerConfig): GeminiService {
       config: {
         systemInstruction: SYSTEM_INSTRUCTION,
         temperature: 0.1,
+        thinkingConfig: {
+          thinkingLevel,
+        },
         responseMimeType: 'application/json',
         responseJsonSchema: LANDMARK_JSON_SCHEMA,
         abortSignal,
@@ -407,9 +427,12 @@ export function createGeminiService(config: ServerConfig): GeminiService {
     refBase64: string,
     trialBase64: string,
     abortSignal: AbortSignal,
-    maxAttempts: number
+    maxAttempts: number,
+    timeoutMs: number
   ): Promise<string> {
     const ai = createDeveloperClient();
+    const thinkingLevel =
+      getThinkingLevel(model) === ThinkingLevel.MINIMAL ? 'minimal' : 'low';
     const interaction = await withTransientRetry(
       () =>
         Promise.race([
@@ -440,6 +463,7 @@ export function createGeminiService(config: ServerConfig): GeminiService {
             ],
             generation_config: {
               temperature: 0.1,
+              thinking_level: thinkingLevel,
             },
             response_format: {
               type: 'text',
@@ -453,7 +477,7 @@ export function createGeminiService(config: ServerConfig): GeminiService {
               () =>
                 reject(
                   new GeminiTimeoutError(
-                    `Gemini comparison timed out after ${config.compareTimeoutMs}ms.`
+                    `Gemini comparison timed out after ${timeoutMs}ms.`
                   )
                 ),
               { once: true }
@@ -475,18 +499,26 @@ export function createGeminiService(config: ServerConfig): GeminiService {
 
   async function compareTwoPhotos(
     reference: NormalizedImage,
-    trial: NormalizedImage
+    trial: NormalizedImage,
+    options?: CompareTwoPhotosOptions
   ): Promise<CompareSuccessResponse> {
+    const isFast = Boolean(options?.fast);
+    const timeoutMs = isFast ? config.liveCompareTimeoutMs : config.compareTimeoutMs;
     const refBase64 = reference.buffer.toString('base64');
     const trialBase64 = trial.buffer.toString('base64');
-    const abortSignal = AbortSignal.timeout(config.compareTimeoutMs);
-    const candidateModels = Array.from(
-      new Set([config.visionModel, ...(config.visionFallbackModels ?? [])].filter(Boolean))
-    );
+    const abortSignal = AbortSignal.timeout(timeoutMs);
+    const orderedModels = isFast
+      ? [
+          config.liveVisionModel,
+          ...(config.visionFallbackModels ?? []),
+          config.visionModel,
+        ]
+      : [config.visionModel, ...(config.visionFallbackModels ?? [])];
+    const candidateModels = Array.from(new Set(orderedModels.filter(Boolean)));
 
     try {
       let rawText: string | null = null;
-      let modelUsed = config.visionModel;
+      let modelUsed = candidateModels[0] ?? config.visionModel;
       let lastErr: unknown;
 
       if (config.backend === 'developer') {
@@ -498,13 +530,21 @@ export function createGeminiService(config: ServerConfig): GeminiService {
         for (let i = 0; i < candidateModels.length; i++) {
           const model = candidateModels[i];
           const hasMoreFallbacks = i < candidateModels.length - 1;
+          const attempts = isFast
+            ? hasMoreFallbacks
+              ? 1
+              : 2
+            : hasMoreFallbacks
+              ? 2
+              : 3;
           try {
             rawText = await callDeveloperVision(
               model,
               refBase64,
               trialBase64,
               abortSignal,
-              hasMoreFallbacks ? 2 : 3
+              attempts,
+              timeoutMs
             );
             modelUsed = model;
             break;
@@ -524,7 +564,13 @@ export function createGeminiService(config: ServerConfig): GeminiService {
         for (let i = 0; i < candidateModels.length; i++) {
           const model = candidateModels[i];
           const hasMoreFallbacks = i < candidateModels.length - 1;
-          const attempts = hasMoreFallbacks ? 2 : 3;
+          const attempts = isFast
+            ? hasMoreFallbacks
+              ? 1
+              : 2
+            : hasMoreFallbacks
+              ? 2
+              : 3;
           try {
             rawText = await withTransientRetry(
               () =>

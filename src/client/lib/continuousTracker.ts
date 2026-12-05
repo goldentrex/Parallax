@@ -50,6 +50,11 @@ export interface StartContinuousTrackingInput {
    * If omitted, the current live video frame is used as the seed frame.
    */
   seedSource?: CanvasImageSource | null;
+  /**
+   * Optional reference photo image/canvas element used to visually verify HOLD_CLOSE
+   * and catch optical-flow drift against the true reference scene.
+   */
+  referenceSource?: CanvasImageSource | null;
   referenceImage: ImageDimensions;
   nearLandmark: LandmarkCorrespondence & { manuallyConfirmed?: boolean };
   farLandmark: LandmarkCorrespondence & { manuallyConfirmed?: boolean };
@@ -183,6 +188,19 @@ export function createContinuousTrackerController(
     return rgbaToGrayscale(imgData.data, frameW, frameH);
   }
 
+  function captureImageGray(
+    source: CanvasImageSource | null | undefined
+  ): Float32Array | null {
+    if (!ctx || !source) return null;
+    try {
+      ctx.drawImage(source, 0, 0, frameW, frameH);
+      const imgData = ctx.getImageData(0, 0, frameW, frameH);
+      return rgbaToGrayscale(imgData.data, frameW, frameH);
+    } catch {
+      return null;
+    }
+  }
+
   function captureSeedGray(
     seedSource: CanvasImageSource | null | undefined,
     video: HTMLVideoElement,
@@ -190,9 +208,7 @@ export function createContinuousTrackerController(
   ): Float32Array | null {
     if (!ctx) return null;
     if (seedSource) {
-      ctx.drawImage(seedSource, 0, 0, frameW, frameH);
-      const imgData = ctx.getImageData(0, 0, frameW, frameH);
-      return rgbaToGrayscale(imgData.data, frameW, frameH);
+      return captureImageGray(seedSource);
     }
     return captureVideoGray(video, targetAspectRatio);
   }
@@ -226,9 +242,9 @@ export function createContinuousTrackerController(
       candidateFrames = 1;
     }
 
-    // Require brief stability (2 frames ≈ 330ms at 6Hz) so mid-movement jitter doesn't chatter,
-    // while allowing initial lock or aligned confirmation ("HOLD_CLOSE") promptly.
-    const requiredFrames = immediate || cueId === 'HOLD_CLOSE' ? 1 : 2;
+    // Require brief stability so mid-movement jitter doesn't chatter,
+    // and require 3 consecutive agreeing frames (~270ms at 11Hz) before confirming HOLD_CLOSE.
+    const requiredFrames = cueId === 'HOLD_CLOSE' ? 3 : immediate ? 1 : 2;
     if (candidateFrames < requiredFrames) {
       return;
     }
@@ -300,8 +316,11 @@ export function createContinuousTrackerController(
         return { ok: false, reason };
       }
 
+      const referenceGray = captureImageGray(input.referenceSource);
+
       const created = createLocalParallaxTracker({
         seedGray,
+        referenceGray,
         width: outW,
         height: outH,
         referenceImage,
