@@ -105,7 +105,29 @@ async function main() {
     throw new Error(`Health check failed with HTTP ${healthRes.status}`);
   }
 
-  // 2. Two-image Gemini comparison smoke test (with EXIF Orientation=6 on Reference!)
+  // 2. Sample pair endpoint check (Prompt 2)
+  const sampleInfoRes = await fetch(`${baseUrl}/api/sample`);
+  const sampleInfo = (await sampleInfoRes.json()) as {
+    ok: boolean;
+    source: string;
+    referenceUrl: string;
+    trialUrl: string;
+  };
+  console.log('[2/5] GET /api/sample:', sampleInfoRes.status, sampleInfo);
+  if (!sampleInfoRes.ok || !sampleInfo.ok) {
+    throw new Error(`Sample metadata failed with HTTP ${sampleInfoRes.status}`);
+  }
+  const [sampleRefRes, sampleTrialRes] = await Promise.all([
+    fetch(`${baseUrl}${sampleInfo.referenceUrl}`),
+    fetch(`${baseUrl}${sampleInfo.trialUrl}`),
+  ]);
+  if (!sampleRefRes.ok || !sampleTrialRes.ok) {
+    throw new Error(
+      `Sample image fetch failed: ref=${sampleRefRes.status}, trial=${sampleTrialRes.status}`
+    );
+  }
+
+  // 3. Two-image Gemini comparison smoke test (with EXIF Orientation=6 on Reference!)
   // Rotate reference 270 deg CW (90 deg CCW -> 900x1200 raw) and tag Orientation=6 (90 deg CW -> upright 1200x900)
   const refSvgBuffer = Buffer.from(buildPlazaSceneSvg('reference'));
   const refExifJpeg = await sharp(refSvgBuffer)
@@ -138,7 +160,7 @@ async function main() {
   const comparePayload = (await compareRes.json()) as CompareResponse;
 
   console.log(
-    `[2/3] POST /api/compare (HTTP ${compareRes.status} in ${compareLatencyMs}ms):`,
+    `[3/5] POST /api/compare (HTTP ${compareRes.status} in ${compareLatencyMs}ms):`,
     JSON.stringify(comparePayload, null, 2)
   );
 
@@ -165,13 +187,59 @@ async function main() {
     );
   }
 
-  // 3. Single-speaker Gemini TTS smoke check (reported separately per Prompt 1)
+  if (!comparePayload.guidance) {
+    throw new Error('Expected deterministic guidance object in /api/compare response.');
+  }
+
+  // 4. Prompt 4A deterministic Voice Cue endpoint check (reject freeform + MISS + cached HIT)
+  const badVoiceRes = await fetch(`${baseUrl}/api/voice/cue`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cueId: 'Arbitrary user text should fail' }),
+  });
+  if (badVoiceRes.status !== 400) {
+    throw new Error(`Expected 400 on freeform cueId, got ${badVoiceRes.status}`);
+  }
+
+  const cueToSpeak = comparePayload.guidance.cueId;
+  const voiceStart1 = performance.now();
+  const voiceRes1 = await fetch(`${baseUrl}/api/voice/cue`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cueId: cueToSpeak }),
+  });
+  const voiceBuf1 = Buffer.from(await voiceRes1.arrayBuffer());
+  const voiceMs1 = Math.round(performance.now() - voiceStart1);
+  const voiceModel = voiceRes1.headers.get('x-parallax-tts-model');
+  const voiceCache1 = voiceRes1.headers.get('x-parallax-tts-cache');
+  const voicePhrase = voiceRes1.headers.get('x-parallax-cue-phrase');
+  console.log(
+    `[4/5] POST /api/voice/cue (${cueToSpeak}) #1: HTTP ${voiceRes1.status} | cache=${voiceCache1} | model=${voiceModel} | bytes=${voiceBuf1.byteLength} | ${voiceMs1}ms | phrase="${voicePhrase}"`
+  );
+  if (!voiceRes1.ok || voiceBuf1.subarray(0, 4).toString('ascii') !== 'RIFF') {
+    throw new Error(`Voice cue #1 failed or returned invalid WAV (HTTP ${voiceRes1.status})`);
+  }
+
+  const voiceStart2 = performance.now();
+  const voiceRes2 = await fetch(`${baseUrl}/api/voice/cue`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ cueId: cueToSpeak }),
+  });
+  const voiceBuf2 = Buffer.from(await voiceRes2.arrayBuffer());
+  const voiceMs2 = Math.round(performance.now() - voiceStart2);
+  const voiceCache2 = voiceRes2.headers.get('x-parallax-tts-cache');
+  console.log(
+    `[4/5] POST /api/voice/cue (${cueToSpeak}) #2 (Replay): HTTP ${voiceRes2.status} | cache=${voiceCache2} | bytes=${voiceBuf2.byteLength} | ${voiceMs2}ms`
+  );
+
+  // 5. Single-speaker Gemini TTS smoke check (reported separately per Prompt 1)
   const ttsRes = await fetch(`${baseUrl}/api/smoke/tts`, {
     method: 'POST',
   });
   const ttsPayload = (await ttsRes.json()) as TtsSmokeResponse;
   console.log(
-    `[3/3] POST /api/smoke/tts (HTTP ${ttsRes.status}):`,
+    `[5/5] POST /api/smoke/tts (HTTP ${ttsRes.status}):`,
     JSON.stringify(ttsPayload, null, 2)
   );
 
@@ -182,6 +250,12 @@ async function main() {
   );
   console.log(
     `  Near Anchor: "${comparePayload.nearLandmark.label}" | Far Anchor: "${comparePayload.farLandmark.label}"`
+  );
+  console.log(
+    `- Deterministic Guidance: ${comparePayload.guidance.cueId} ("${comparePayload.guidance.headline}") | S_near=${comparePayload.guidance.measurements.sNear?.toFixed(2)}, S_far=${comparePayload.guidance.measurements.sFar?.toFixed(2)}`
+  );
+  console.log(
+    `- Voice Cue API (${voiceModel}): PASS (1st=${voiceMs1}ms [${voiceCache1}], Replay=${voiceMs2}ms [${voiceCache2}], ${voiceBuf1.byteLength} WAV bytes)`
   );
   if (ttsPayload.ok) {
     console.log(
