@@ -7,7 +7,7 @@ export interface PreparedPhoto {
   name: string;
 }
 
-const MAX_CLIENT_DIMENSION = 1600;
+const MAX_CLIENT_DIMENSION = 1280;
 const ALLOWED_TYPES = new Set([
   'image/jpeg',
   'image/jpg',
@@ -103,7 +103,7 @@ export async function preparePhotoForComparison(
           else reject(new Error('Failed to encode normalized photo.'));
         },
         'image/jpeg',
-        0.9
+        0.85
       );
     });
 

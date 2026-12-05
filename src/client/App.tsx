@@ -73,6 +73,10 @@ export const App: React.FC = () => {
   const [showWipeAnchors, setShowWipeAnchors] = useState(true);
   const [whyOpen, setWhyOpen] = useState(false);
   const [loadingSample, setLoadingSample] = useState(false);
+  const [sampleScenario, setSampleScenario] = useState<
+    'stepped-back' | 'too-close' | 'aligned'
+  >('stepped-back');
+  const [compareElapsedMs, setCompareElapsedMs] = useState(0);
   const [anchorEditorOpen, setAnchorEditorOpen] = useState(false);
   const [calibratedOverride, setCalibratedOverride] =
     useState<CalibratedAxialResult | null>(null);
@@ -105,6 +109,19 @@ export const App: React.FC = () => {
       player.cancelForNewShot(true);
     };
   }, []);
+
+  useEffect(() => {
+    if (status !== 'comparing') {
+      setCompareElapsedMs(0);
+      return;
+    }
+    const startedAt = performance.now();
+    setCompareElapsedMs(0);
+    const id = window.setInterval(() => {
+      setCompareElapsedMs(performance.now() - startedAt);
+    }, 200);
+    return () => window.clearInterval(id);
+  }, [status]);
 
   useEffect(() => {
     if (step !== 'result' || anchorEditorOpen) return;
@@ -244,12 +261,15 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleTrySample = async () => {
+  const handleTrySample = async (
+    scenarioOverride?: 'stepped-back' | 'too-close' | 'aligned'
+  ) => {
+    const scenario = scenarioOverride ?? sampleScenario;
     setErrorMessage(null);
     setLoadingSample(true);
     voicePlayerRef.current?.cancelForNewShot(true);
     try {
-      const infoRes = await fetch('/api/sample');
+      const infoRes = await fetch(`/api/sample?scenario=${encodeURIComponent(scenario)}`);
       if (!infoRes.ok) throw new Error('Could not load sample metadata.');
       const info = (await infoRes.json()) as SamplePairInfo;
 
@@ -281,7 +301,13 @@ export const App: React.FC = () => {
       setAttempts([]);
       setActiveAttemptIdx(0);
       attemptIdRef.current = 0;
-      await analyzePair(refPrepared, trialPrepared, 'Sample trial');
+      const scenarioLabel =
+        scenario === 'too-close'
+          ? 'Sample · Too close'
+          : scenario === 'aligned'
+            ? 'Sample · Aligned'
+            : 'Sample · Stepped back';
+      await analyzePair(refPrepared, trialPrepared, scenarioLabel);
     } catch (err) {
       setStatus('error');
       setErrorMessage(
@@ -468,9 +494,29 @@ export const App: React.FC = () => {
         {/* Global analyzing indicator */}
         {status === 'comparing' && (
           <div className="status-banner status-banner--analyzing" role="status">
-            <div className="analyzing-row">
-              <span className="apple-spinner" aria-hidden="true" />
-              <span>Analyzing static near &amp; far landmarks with Gemini…</span>
+            <div className="analyzing-stack">
+              <div className="analyzing-row">
+                <span className="apple-spinner" aria-hidden="true" />
+                <span>
+                  {compareElapsedMs < 1400
+                    ? 'Normalizing upright photos…'
+                    : compareElapsedMs < 6500
+                      ? 'Grounding static near & far landmarks with Gemini 4…'
+                      : 'Solving camera distance & zoom geometry…'}
+                </span>
+                <span className="analyzing-elapsed">
+                  {(compareElapsedMs / 1000).toFixed(1)}s
+                </span>
+              </div>
+              <div className="analyzing-steps" aria-hidden="true">
+                <span className="analyzing-step is-done">1. Normalize</span>
+                <span className={`analyzing-step ${compareElapsedMs >= 1400 ? 'is-active' : ''}`}>
+                  2. Gemini Grounding
+                </span>
+                <span className={`analyzing-step ${compareElapsedMs >= 6500 ? 'is-active' : ''}`}>
+                  3. Perspective Math
+                </span>
+              </div>
             </div>
             <button
               type="button"
@@ -550,14 +596,35 @@ export const App: React.FC = () => {
               <div className="sample-strip-text">
                 <strong className="sample-strip-title">Try an instant demo</strong>
                 <p className="sample-strip-sub">
-                  Compare a real two-depth parallax pair with Gemini vision &amp; deterministic geometry.
+                  Compare a two-depth parallax pair with Gemini vision &amp; deterministic geometry.
                 </p>
+                <div className="sample-scenario-pills" role="radiogroup" aria-label="Demo scenario">
+                  {(
+                    [
+                      ['stepped-back', 'Stepped back + zoomed'],
+                      ['too-close', 'Too close + wide'],
+                      ['aligned', 'Aligned'],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      role="radio"
+                      aria-checked={sampleScenario === id}
+                      className={`scenario-pill ${sampleScenario === id ? 'is-active' : ''}`}
+                      disabled={loadingSample || status === 'comparing'}
+                      onClick={() => setSampleScenario(id)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
               <button
                 type="button"
                 className="retry-btn"
                 disabled={loadingSample || status === 'comparing'}
-                onClick={handleTrySample}
+                onClick={() => void handleTrySample()}
               >
                 {loadingSample ? 'Loading…' : 'Try Sample'}
               </button>

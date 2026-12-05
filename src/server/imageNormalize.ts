@@ -25,7 +25,7 @@ export class UnsupportedImageError extends Error {
  */
 export async function normalizeUploadedImage(
   rawBuffer: Buffer,
-  maxDimension = 1600
+  maxDimension = 1280
 ): Promise<NormalizedImage> {
   if (!rawBuffer || rawBuffer.byteLength === 0) {
     throw new UnsupportedImageError('Uploaded image file is empty.');
@@ -63,7 +63,7 @@ export async function normalizeUploadedImage(
         fit: 'inside',
         withoutEnlargement: true,
       })
-      .jpeg({ quality: 90 })
+      .jpeg({ quality: 85 })
       .toBuffer({ resolveWithObject: true });
     data = output.data;
     info = output.info;
