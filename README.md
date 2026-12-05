@@ -4,6 +4,7 @@
 A real-time perspective & rephotography coach built with **Gemini 4 Vision**, **Gemini 3.8 TTS Audio**, and **Google Cloud Run** for **JustBuildLah with Gemini 4 (Technical Developers Track, Singapore 2026)**.
 
 * **Live App (Google Cloud Run):** https://parallax-153264101156.asia-southeast1.run.app
+* **Demo Video (YouTube):** https://youtu.be/Kp0AQYVPH7Y
 * **License:** [MIT](./LICENSE)
 
 ---

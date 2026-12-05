@@ -17,6 +17,7 @@ import {
   HEIGHT,
   WIDTH,
   buildLiveDemoStageScene,
+  buildWebAppStaticScene,
   scene1Hook,
   scene1bDemoIntro,
   scene2LiveDemoPlaceholder,
@@ -488,12 +489,30 @@ async function main(): Promise<void> {
   ensureDirs();
   const startTime = performance.now();
 
+  // Load real Google Singapore tree sample photos for 04a-webapp-static
+  const sampleDir = path.resolve(process.cwd(), 'public', 'sample');
+  const refBuf = await sharp(path.join(sampleDir, 'reference.jpg'))
+    .rotate()
+    .resize(510, 680, { fit: 'cover' })
+    .jpeg({ quality: 88 })
+    .toBuffer();
+  const triBuf = await sharp(path.join(sampleDir, 'trial.jpg'))
+    .rotate()
+    .resize(510, 680, { fit: 'cover' })
+    .jpeg({ quality: 88 })
+    .toBuffer();
+  const scene4aWebAppStatic = buildWebAppStaticScene(
+    `data:image/jpeg;base64,${refBuf.toString('base64')}`,
+    `data:image/jpeg;base64,${triBuf.toString('base64')}`
+  );
+
   const codedScenes: SceneSpec[] = [
     scene1Hook,
     scene1bDemoIntro,
     scene2bMathDrop,
     scene3Physics,
     scene4GeminiFlow,
+    scene4aWebAppStatic,
     scene4bUseCases,
     scene5Outro,
   ];
@@ -535,6 +554,7 @@ async function main(): Promise<void> {
     voicedPaths.get(scene2bMathDrop.id)!,
     voicedPaths.get(scene3Physics.id)!,
     voicedPaths.get(scene4GeminiFlow.id)!,
+    voicedPaths.get(scene4aWebAppStatic.id)!,
     voicedPaths.get(scene4bUseCases.id)!,
     voicedPaths.get(scene5Outro.id)!,
   ];

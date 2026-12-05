@@ -29,7 +29,7 @@ const NARRATIONS: Array<{ sceneId: string; text: string }> = [
   },
   {
     sceneId: '02b-math-drop',
-    text: "It's grounded in real MIT projective geometry. Actually, we're not going to bore you with the math. Let's just see how it works.",
+    text: "It's grounded in real MIT projective geometry. But actually, we're not going to bore you with the math. Let's just see how it works.",
   },
   {
     sceneId: '03-physics',
@@ -38,6 +38,10 @@ const NARRATIONS: Array<{ sceneId: string; text: string }> = [
   {
     sceneId: '04-gemini-flow-part1',
     text: 'Gemini 4 Hydrogen locks onto rigid near and far landmarks while ignoring moving people. Then Gemini 3.8 Flash-Lite TTS coaches you hands-free, even in Singlish.',
+  },
+  {
+    sceneId: '04a-webapp-static',
+    text: 'On our Cloud Run web app, you can also compare static photos. Gemini 4 Hydrogen locks onto the foreground signpost and background tree to guide your exact adjustment.',
   },
   {
     sceneId: '04b-use-cases',
@@ -88,7 +92,7 @@ async function generateLyriaBgm(token: string, outPath: string): Promise<void> {
       instances: [
         {
           prompt:
-            'Warm modern cinematic travel and photography product film music, upbeat 116 BPM, crisp acoustic guitar plucks, warm Rhodes piano chords, tight clean organic drums with subtle finger snaps, uplifting golden-hour adventure vibe like an iPhone camera commercial, polished studio mix, instrumental only, no vocals',
+            'Bright happy major-key upbeat feel-good pop funk instrumental, 124 BPM, cheerful funky bassline, crisp handclaps and tight energetic drums, sunny bright synth stabs and happy marimba hooks, joyful celebration tech reveal vibe, strictly major key and uplifting, never sad, instrumental only, no vocals',
         },
       ],
       parameters: { sample_count: 1 },

@@ -503,8 +503,8 @@ export function buildLiveDemoStageScene(durationSec: number): SceneSpec {
         .join('\n');
 
       const inner = `
-        <!-- LEFT: Sleek iPhone Titanium Bezel (video composites cleanly into x=175, y=81, w=422, h=918) -->
-        <g filter="url(#cardShadow)" opacity="${introP.toFixed(3)}">
+        <!-- LEFT: Sleek iPhone Titanium Bezel (always opacity=1 from frame 0 to match overlaid video!) -->
+        <g filter="url(#cardShadow)">
           <rect x="157" y="63" width="458" height="954" rx="58" fill="#0f172a" stroke="#334155" stroke-width="3"/>
           <rect x="175" y="81" width="422" height="918" rx="42" fill="#000000"/>
         </g>
@@ -557,7 +557,7 @@ export function buildLiveDemoStageScene(durationSec: number): SceneSpec {
         </g>
       `;
 
-      return canvas(inner, phase(t, 0, 0.35), fadeOut);
+      return canvas(inner, 1, fadeOut);
     },
   };
 }
@@ -956,6 +956,127 @@ export const scene4GeminiFlow: SceneSpec = {
     return canvas(inner, phase(t, 0, 0.4), fadeOut);
   },
 };
+
+/**
+ * SCENE 4A (10s): Real Web App Static Photo Comparison (Google Singapore Tree + Signpost)
+ * Embeds the actual public/sample/reference.jpg and trial.jpg photos and animates
+ * what Gemini 4 Hydrogen inspects (Near Signpost + Far Tree) + correspondence links + guidance pill.
+ */
+export function buildWebAppStaticScene(refDataUri: string, trialDataUri: string): SceneSpec {
+  return {
+    id: '04a-webapp-static',
+    title: 'Web App Static Photo Check',
+    durationSec: 10,
+    renderFrame: (t, dur) => {
+      const headP = easeOutCubic(phase(t, 0.15, 0.7));
+      const photosP = easeOutCubic(phase(t, 0.35, 0.75));
+      const scanP = phase(t, 1.1, 2.2);
+      const nearLock = phase(t, 2.8, 0.9);
+      const farLock = phase(t, 3.6, 0.9);
+      const linkP = easeOutCubic(phase(t, 4.6, 0.9));
+      const cueP = easeOutCubic(phase(t, 5.6, 0.8));
+      const fadeOut = 1 - phase(t, dur - 0.45, 0.45);
+
+      const pw = 510;
+      const ph = 680;
+      const rx = 250;
+      const tx = 1160;
+      const py = 188;
+
+      // Exact anchor boxes in 510x680 photo coordinates:
+      // Near: Google Signpost | Far: Christmas Tree
+      const refNear = { x: rx + 332, y: py + 226, w: 168, h: 350 };
+      const triNear = { x: tx + 284, y: py + 210, w: 168, h: 362 };
+      const refFar = { x: rx + 118, y: py + 118, w: 232, h: 454 };
+      const triFar = { x: tx + 54, y: py + 98, w: 256, h: 478 };
+
+      const inner = `
+        <g opacity="${headP.toFixed(3)}">
+          <text x="960" y="102" font-family="${FONT}" font-size="48" font-weight="700" fill="${C.ink}" text-anchor="middle" letter-spacing="-1">
+            Also on the Web: Static Photo Analysis
+          </text>
+          <text x="960" y="146" font-family="${FONT}" font-size="24" fill="${C.inkSoft}" text-anchor="middle">
+            Upload any two photos — Gemini 4 Hydrogen locks onto rigid depth anchors.
+          </text>
+        </g>
+
+        <!-- Reference Photo Card (left) -->
+        <g opacity="${photosP.toFixed(3)}" filter="url(#cardShadow)">
+          <rect x="${rx - 8}" y="${py - 8}" width="${pw + 16}" height="${ph + 16}" rx="26" fill="${C.bg}" stroke="${C.border}" stroke-width="2"/>
+          <clipPath id="web-ref-clip">
+            <rect x="${rx}" y="${py}" width="${pw}" height="${ph}" rx="20"/>
+          </clipPath>
+          <g clip-path="url(#web-ref-clip)">
+            <image href="${refDataUri}" x="${rx}" y="${py}" width="${pw}" height="${ph}" preserveAspectRatio="xMidYMid slice"/>
+            ${
+              t >= 1.1 && t <= 3.3
+                ? `<g opacity="${(Math.sin(scanP * Math.PI) * 0.9).toFixed(3)}">
+                    <rect x="${(rx + scanP * pw - 28).toFixed(1)}" y="${py}" width="28" height="${ph}" fill="${C.near}" opacity="0.22"/>
+                    <line x1="${(rx + scanP * pw).toFixed(1)}" y1="${py}" x2="${(rx + scanP * pw).toFixed(1)}" y2="${py + ph}" stroke="${C.near}" stroke-width="3.5"/>
+                  </g>`
+                : ''
+            }
+          </g>
+          <rect x="${rx + 16}" y="${py + 16}" width="154" height="36" rx="18" fill="${C.ink}" fill-opacity="0.78"/>
+          <text x="${rx + 93}" y="${py + 40}" font-family="${FONT}" font-size="16" font-weight="700" fill="#ffffff" text-anchor="middle">REFERENCE</text>
+        </g>
+
+        <!-- Trial Photo Card (right) -->
+        <g opacity="${photosP.toFixed(3)}" filter="url(#cardShadow)">
+          <rect x="${tx - 8}" y="${py - 8}" width="${pw + 16}" height="${ph + 16}" rx="26" fill="${C.bg}" stroke="${C.border}" stroke-width="2"/>
+          <clipPath id="web-tri-clip">
+            <rect x="${tx}" y="${py}" width="${pw}" height="${ph}" rx="20"/>
+          </clipPath>
+          <g clip-path="url(#web-tri-clip)">
+            <image href="${trialDataUri}" x="${tx}" y="${py}" width="${pw}" height="${ph}" preserveAspectRatio="xMidYMid slice"/>
+            ${
+              t >= 1.3 && t <= 3.5
+                ? `<g opacity="${(Math.sin(phase(t, 1.3, 2.2) * Math.PI) * 0.9).toFixed(3)}">
+                    <rect x="${(tx + phase(t, 1.3, 2.2) * pw - 28).toFixed(1)}" y="${py}" width="28" height="${ph}" fill="${C.near}" opacity="0.22"/>
+                    <line x1="${(tx + phase(t, 1.3, 2.2) * pw).toFixed(1)}" y1="${py}" x2="${(tx + phase(t, 1.3, 2.2) * pw).toFixed(1)}" y2="${py + ph}" stroke="${C.near}" stroke-width="3.5"/>
+                  </g>`
+                : ''
+            }
+          </g>
+          <rect x="${tx + 16}" y="${py + 16}" width="154" height="36" rx="18" fill="${C.ink}" fill-opacity="0.78"/>
+          <text x="${tx + 93}" y="${py + 40}" font-family="${FONT}" font-size="16" font-weight="700" fill="#ffffff" text-anchor="middle">TRIAL SHOT</text>
+        </g>
+
+        <!-- Animated Bounding Boxes (Far Tree = Amber, Near Signpost = Cyan) -->
+        ${cornerBox(refFar.x, refFar.y, refFar.w, refFar.h, C.far, farLock, 5)}
+        ${cornerBox(triFar.x, triFar.y, triFar.w, triFar.h, C.far, farLock, 5)}
+        ${cornerBox(refNear.x, refNear.y, refNear.w, refNear.h, C.near, nearLock, 5)}
+        ${cornerBox(triNear.x, triNear.y, triNear.w, triNear.h, C.near, nearLock, 5)}
+
+        <!-- Center Anchor Legend + Animated Correspondence Links -->
+        <g opacity="${linkP.toFixed(3)}">
+          <path d="M ${refNear.x + refNear.w} ${refNear.y + 110} C 920 ${refNear.y + 90} 1000 ${triNear.y + 90} ${triNear.x} ${triNear.y + 110}" stroke="${C.near}" stroke-width="3" stroke-dasharray="9 7" fill="none"/>
+          <path d="M ${refFar.x + refFar.w} ${refFar.y + 60} C 900 ${refFar.y + 30} 1020 ${triFar.y + 30} ${triFar.x} ${triFar.y + 60}" stroke="${C.far}" stroke-width="3" stroke-dasharray="9 7" fill="none"/>
+
+          <!-- Center Chips -->
+          <rect x="815" y="420" width="290" height="58" rx="29" fill="${C.bg}" stroke="${C.near}" stroke-width="2" filter="url(#softShadow)"/>
+          <circle cx="848" cy="449" r="9" fill="${C.near}"/>
+          <text x="974" y="456" font-family="${FONT}" font-size="20" font-weight="700" fill="${C.ink}" text-anchor="middle">Near · Signpost</text>
+
+          <rect x="815" y="504" width="290" height="58" rx="29" fill="${C.bg}" stroke="${C.far}" stroke-width="2" filter="url(#softShadow)"/>
+          <circle cx="848" cy="533" r="9" fill="${C.far}"/>
+          <text x="974" y="540" font-family="${FONT}" font-size="20" font-weight="700" fill="${C.ink}" text-anchor="middle">Far · Holiday Tree</text>
+        </g>
+
+        <!-- Bottom Guidance Pill -->
+        <g transform="translate(960, ${lerp(1005, 954, cueP).toFixed(1)})" opacity="${cueP.toFixed(3)}" filter="url(#softShadow)">
+          <rect x="-380" y="-38" width="760" height="76" rx="38" fill="${C.ink}"/>
+          <circle cx="-336" cy="0" r="10" fill="${C.near}"/>
+          <text x="12" y="9" font-family="${FONT}" font-size="25" font-weight="600" fill="#ffffff" text-anchor="middle">
+            "Take one small step back, then aim slightly right."
+          </text>
+        </g>
+      `;
+
+      return canvas(inner, phase(t, 0, 0.35), fadeOut);
+    },
+  };
+}
 
 /**
  * SCENE 4B (12s): Real-World Use Cases

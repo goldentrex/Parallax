@@ -8,12 +8,14 @@ export interface ServerConfig {
   gcpFallbackLocation: string;
   apiKey?: string;
   visionModel: string;
+  liveVisionModel: string;
   visionFallbackModels: string[];
   ttsModel: string;
   ttsFallbackModel: string;
   maxUploadBytes: number;
   maxNormalizedDimension: number;
   compareTimeoutMs: number;
+  liveCompareTimeoutMs: number;
   ttsTimeoutMs: number;
 }
 
@@ -44,6 +46,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     gcpFallbackLocation: env.GOOGLE_CLOUD_FALLBACK_LOCATION?.trim() || 'us-central1',
     apiKey,
     visionModel: env.GEMINI_VISION_MODEL?.trim() || 'gemini-4-hydrogen',
+    liveVisionModel: env.GEMINI_LIVE_VISION_MODEL?.trim() || 'gemini-3.8-flash',
     visionFallbackModels: env.GEMINI_VISION_FALLBACK_MODELS
       ? env.GEMINI_VISION_FALLBACK_MODELS.split(',')
           .map((m) => m.trim())
@@ -54,6 +57,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     maxUploadBytes: Number(env.MAX_UPLOAD_BYTES) || 10 * 1024 * 1024,
     maxNormalizedDimension: Number(env.MAX_NORMALIZED_DIMENSION) || 1600,
     compareTimeoutMs: Number(env.COMPARE_TIMEOUT_MS) || 45_000,
+    liveCompareTimeoutMs: Number(env.LIVE_COMPARE_TIMEOUT_MS) || 12_000,
     ttsTimeoutMs: Number(env.TTS_TIMEOUT_MS) || 20_000,
   };
 }
