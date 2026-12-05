@@ -140,6 +140,9 @@ export interface GeminiService {
     trial: NormalizedImage
   ): Promise<CompareSuccessResponse>;
   runTtsSmokeCheck(): Promise<TtsSmokeResponse>;
+  synthesizePhrase?(
+    phrase: string
+  ): Promise<{ wavBuffer: Buffer; modelUsed: string }>;
 }
 
 function formatErr(err: unknown): string {
@@ -712,8 +715,33 @@ export function createGeminiService(config: ServerConfig): GeminiService {
     }
   }
 
+  async function synthesizePhrase(
+    phrase: string
+  ): Promise<{ wavBuffer: Buffer; modelUsed: string }> {
+    try {
+      const { wavBuffer } = await synthesizeSingleUtterance(
+        config.ttsModel,
+        phrase
+      );
+      return { wavBuffer, modelUsed: config.ttsModel };
+    } catch (primaryErr) {
+      if (
+        config.ttsFallbackModel &&
+        config.ttsFallbackModel !== config.ttsModel
+      ) {
+        const { wavBuffer } = await synthesizeSingleUtterance(
+          config.ttsFallbackModel,
+          phrase
+        );
+        return { wavBuffer, modelUsed: config.ttsFallbackModel };
+      }
+      throw primaryErr;
+    }
+  }
+
   return {
     compareTwoPhotos,
     runTtsSmokeCheck,
+    synthesizePhrase,
   };
 }

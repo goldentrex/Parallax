@@ -1,3 +1,5 @@
+import type { QualitativeGeometryResult } from './geometry.js';
+
 export interface NormalizedBox {
   /** Top edge normalized to [0, 1000] in orientation-normalized image space */
   ymin: number;
@@ -30,7 +32,17 @@ export interface CompareSuccessResponse {
   trialImage: ImageDimensions;
   nearLandmark: LandmarkCorrespondence | null;
   farLandmark: LandmarkCorrespondence | null;
+  guidance?: QualitativeGeometryResult;
   validationNotes?: string[];
+}
+
+export interface SamplePairInfo {
+  ok: true;
+  source: 'venue' | 'builtin';
+  label: string;
+  description: string;
+  referenceUrl: string;
+  trialUrl: string;
 }
 
 export interface ApiErrorResponse {

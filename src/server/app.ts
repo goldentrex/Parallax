@@ -20,6 +20,13 @@ import {
   UnsupportedImageError,
 } from './imageNormalize.js';
 import { logSafe } from './logger.js';
+import {
+  getSampleImageBuffer,
+  getSamplePairInfo,
+  type SampleSlot,
+} from './samplePair.js';
+import { InvalidCueIdError, VoiceCueService } from './voiceCueService.js';
+import { evaluateQualitativeGeometry } from '../shared/geometry.js';
 import type { ApiErrorResponse } from '../shared/types.js';
 
 const ALLOWED_MIMES = new Set([
@@ -42,6 +49,14 @@ export function createApp(deps: AppDependencies = {}): Express {
 
   const app = express();
   app.disable('x-powered-by');
+  app.use(express.json({ limit: '4kb' }));
+
+  const voiceCueService = new VoiceCueService(async (phrase) => {
+    if (!gemini.synthesizePhrase) {
+      throw new Error('TTS phrase synthesis is not configured on this server.');
+    }
+    return gemini.synthesizePhrase(phrase);
+  });
 
   // Strict in-memory upload handling: personal photos are NEVER written to disk.
   const upload = multer({
@@ -63,12 +78,50 @@ export function createApp(deps: AppDependencies = {}): Express {
     res.json({
       ok: true,
       service: 'parallax',
-      milestone: 'M1',
+      milestone: 'M2-core',
       backend: config.backend,
       visionModel: config.visionModel,
       ttsModel: config.ttsModel,
       maxUploadBytes: config.maxUploadBytes,
+      capabilities: {
+        qualitativeGuidance: true,
+        calibratedMode: true,
+        voiceCues: Boolean(gemini.synthesizePhrase),
+        samplePair: true,
+      },
     });
+  });
+
+  app.get('/api/sample', async (_req, res) => {
+    const info = await getSamplePairInfo();
+    res.status(200).json(info);
+  });
+
+  app.get('/api/sample/:slot', async (req: Request, res: Response) => {
+    const slot = req.params.slot;
+    if (slot !== 'reference' && slot !== 'trial') {
+      res.status(404).json({
+        ok: false,
+        code: 'INVALID_UPLOAD',
+        message: 'Sample slot must be "reference" or "trial".',
+        retryable: false,
+      } satisfies ApiErrorResponse);
+      return;
+    }
+
+    try {
+      const jpeg = await getSampleImageBuffer(slot as SampleSlot);
+      res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Content-Length', String(jpeg.byteLength));
+      res.status(200).send(jpeg);
+    } catch {
+      res.status(500).json({
+        ok: false,
+        code: 'GEMINI_UNAVAILABLE',
+        message: 'Could not load sample image.',
+        retryable: true,
+      } satisfies ApiErrorResponse);
+    }
   });
 
   const compareFields = upload.fields([
@@ -183,10 +236,20 @@ export function createApp(deps: AppDependencies = {}): Express {
           ),
         ]);
 
-        const result = await gemini.compareTwoPhotos(
+        const rawResult = await gemini.compareTwoPhotos(
           normalizedRef,
           normalizedTrial
         );
+        const guidance = evaluateQualitativeGeometry({
+          referenceImage: rawResult.referenceImage,
+          trialImage: rawResult.trialImage,
+          nearLandmark: rawResult.matched ? rawResult.nearLandmark : null,
+          farLandmark: rawResult.matched ? rawResult.farLandmark : null,
+        });
+        const result = {
+          ...rawResult,
+          guidance,
+        };
 
         logSafe(
           {
@@ -351,6 +414,95 @@ export function createApp(deps: AppDependencies = {}): Express {
     );
 
     res.status(result.ok ? 200 : 503).json(result);
+  });
+
+  // Prompt 4A: Deterministic fixed-phrase Gemini TTS cue endpoint (strict cueId allowlist + in-memory WAV cache)
+  const voiceCueTimestamps: number[] = [];
+  const VOICE_CUE_WINDOW_MS = 60_000;
+  const VOICE_CUE_MAX_CALLS = 30;
+
+  app.post('/api/voice/cue', async (req: Request, res: Response) => {
+    const start = performance.now();
+    const now = Date.now();
+    while (
+      voiceCueTimestamps.length > 0 &&
+      now - voiceCueTimestamps[0] > VOICE_CUE_WINDOW_MS
+    ) {
+      voiceCueTimestamps.shift();
+    }
+
+    if (voiceCueTimestamps.length >= VOICE_CUE_MAX_CALLS) {
+      res.status(429).json({
+        ok: false,
+        code: 'RATE_LIMITED',
+        message: 'Voice cue rate limit reached. Wait a moment and retry.',
+        retryable: true,
+      } satisfies ApiErrorResponse);
+      return;
+    }
+
+    voiceCueTimestamps.push(now);
+
+    try {
+      const cueId = (req.body as { cueId?: unknown } | undefined)?.cueId;
+      const audio = await voiceCueService.getCueAudio(cueId);
+
+      logSafe(
+        {
+          event: 'voice_cue_served',
+          method: req.method,
+          path: req.path,
+          status: 200,
+          durationMs: performance.now() - start,
+          model: audio.modelUsed,
+          backend: config.backend,
+          note: `cue=${audio.cueId} cache=${audio.cache} bytes=${audio.wavBuffer.byteLength}`,
+        },
+        logSink
+      );
+
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Content-Length', String(audio.wavBuffer.byteLength));
+      res.setHeader('X-Parallax-Cue-Id', audio.cueId);
+      res.setHeader('X-Parallax-Cue-Phrase', audio.phrase);
+      res.setHeader('X-Parallax-TTS-Model', audio.modelUsed);
+      res.setHeader('X-Parallax-TTS-Cache', audio.cache);
+      res.setHeader('X-Parallax-TTS-Latency-Ms', String(audio.latencyMs));
+      res.status(200).send(audio.wavBuffer);
+    } catch (err) {
+      if (err instanceof InvalidCueIdError) {
+        res.status(400).json({
+          ok: false,
+          code: 'INVALID_UPLOAD',
+          message: err.message,
+          retryable: false,
+        } satisfies ApiErrorResponse);
+        return;
+      }
+
+      logSafe(
+        {
+          event: 'voice_cue_error',
+          method: req.method,
+          path: req.path,
+          status: 503,
+          durationMs: performance.now() - start,
+          model: config.ttsModel,
+          backend: config.backend,
+          errorCode: 'GEMINI_UNAVAILABLE',
+          note: err instanceof Error ? err.message : 'TTS synthesis failed',
+        },
+        logSink
+      );
+
+      res.status(503).json({
+        ok: false,
+        code: 'GEMINI_UNAVAILABLE',
+        message:
+          'Gemini voice is temporarily unavailable. On-screen text guidance remains active.',
+        retryable: true,
+      } satisfies ApiErrorResponse);
+    }
   });
 
   // Serve built client assets when dist/public exists

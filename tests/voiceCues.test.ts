@@ -1,0 +1,186 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  VoiceCueService,
+  InvalidCueIdError,
+} from '../src/server/voiceCueService.js';
+import {
+  createVoiceCuePlayer,
+  type AudioPlaybackAdapter,
+  type FetchedCueAudio,
+} from '../src/client/lib/voicePlayer.js';
+import { computeCoverCropRect } from '../src/client/lib/liveCamera.js';
+import { APPROVED_CUE_IDS, getPhraseForCueId } from '../src/shared/voiceCues.js';
+
+function makeFakeWav(payloadBytes = 64): Buffer {
+  const buf = Buffer.alloc(44 + payloadBytes);
+  buf.write('RIFF', 0, 'ascii');
+  buf.writeUInt32LE(36 + payloadBytes, 4);
+  buf.write('WAVE', 8, 'ascii');
+  buf.write('fmt ', 12, 'ascii');
+  buf.write('data', 36, 'ascii');
+  return buf;
+}
+
+describe('Prompt 4A VoiceCueService (server-side allowlist + WAV cache)', () => {
+  it('maps approved cue IDs to exact phrases and caches fixed-phrase WAV output', async () => {
+    const synthesize = vi.fn(async (_phrase: string) => ({
+      wavBuffer: makeFakeWav(128),
+      modelUsed: 'gemini-3.8-flash-lite-tts',
+    }));
+    const svc = new VoiceCueService(synthesize);
+
+    const first = await svc.getCueAudio('MOVE_CLOSER');
+    expect(first.phrase).toBe('Take one small step closer.');
+    expect(first.cache).toBe('MISS');
+    expect(first.modelUsed).toBe('gemini-3.8-flash-lite-tts');
+    expect(synthesize).toHaveBeenCalledTimes(1);
+    expect(synthesize).toHaveBeenCalledWith('Take one small step closer.');
+
+    // Second request hits cache without calling Gemini again
+    const second = await svc.getCueAudio('MOVE_CLOSER');
+    expect(second.cache).toBe('HIT');
+    expect(second.wavBuffer.equals(first.wavBuffer)).toBe(true);
+    expect(synthesize).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects arbitrary freeform text or unknown cue IDs', async () => {
+    const synthesize = vi.fn(async () => ({
+      wavBuffer: makeFakeWav(),
+      modelUsed: 'gemini-3.8-flash-lite-tts',
+    }));
+    const svc = new VoiceCueService(synthesize);
+
+    await expect(svc.getCueAudio('Say something arbitrary')).rejects.toThrow(
+      InvalidCueIdError
+    );
+    await expect(svc.getCueAudio('')).rejects.toThrow(InvalidCueIdError);
+    await expect(svc.getCueAudio(null)).rejects.toThrow(InvalidCueIdError);
+    expect(synthesize).not.toHaveBeenCalled();
+  });
+
+  it('covers every approved guidance cue ID with a non-empty short phrase', () => {
+    expect(APPROVED_CUE_IDS.length).toBeGreaterThanOrEqual(12);
+    for (const id of APPROVED_CUE_IDS) {
+      const phrase = getPhraseForCueId(id);
+      expect(phrase.length).toBeGreaterThan(5);
+      expect(phrase.length).toBeLessThan(80);
+    }
+  });
+});
+
+describe('Prompt 4A browser VoiceCuePlayer (stale cancellation, mute, Safari fallback, Replay)', () => {
+  function makeMockAdapter(opts?: { rejectAutoplay?: boolean }): AudioPlaybackAdapter & {
+    playedBlobs: Blob[];
+    stopCount: number;
+    unlocked: boolean;
+  } {
+    const adapter = {
+      playedBlobs: [] as Blob[],
+      stopCount: 0,
+      unlocked: false,
+      unlockFromGesture() {
+        adapter.unlocked = true;
+      },
+      async playBlob(blob: Blob) {
+        if (opts?.rejectAutoplay) {
+          const err = new Error('The request is not allowed by the user agent');
+          err.name = 'NotAllowedError';
+          throw err;
+        }
+        adapter.playedBlobs.push(blob);
+      },
+      stop() {
+        adapter.stopCount += 1;
+      },
+      setVolume() {},
+    };
+    return adapter;
+  }
+
+  it('discards stale TTS response when a retake or mute happens while synthesis is pending', async () => {
+    let resolveSlowFetch!: (val: FetchedCueAudio) => void;
+    const slowFetcher = vi.fn(
+      () =>
+        new Promise<FetchedCueAudio>((resolve) => {
+          resolveSlowFetch = resolve;
+        })
+    );
+    const adapter = makeMockAdapter();
+    const player = createVoiceCuePlayer({ fetcher: slowFetcher, adapter });
+
+    player.setEnabled(true);
+    expect(adapter.unlocked).toBe(true);
+
+    const pendingSpeak = player.speakCue('MOVE_CLOSER');
+    // Photographer starts a retake while TTS is still pending!
+    player.cancelForNewShot();
+
+    // Now the stale TTS response arrives
+    resolveSlowFetch({
+      blob: new Blob(['fake-wav'], { type: 'audio/wav' }),
+      model: 'gemini-3.8-flash-lite-tts',
+      latencyMs: 420,
+      phrase: 'Take one small step closer.',
+    });
+    await pendingSpeak;
+
+    // Must NOT play the stale audio!
+    expect(adapter.playedBlobs).toHaveLength(0);
+    expect(adapter.stopCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it('supports instant Replay from client cache without a second server request', async () => {
+    const fetcher = vi.fn(async () => ({
+      blob: new Blob(['wav-bytes'], { type: 'audio/wav' }),
+      model: 'gemini-3.8-flash-lite-tts',
+      latencyMs: 310,
+      phrase: 'Zoom out a little.',
+    }));
+    const adapter = makeMockAdapter();
+    const player = createVoiceCuePlayer({ fetcher, adapter });
+
+    player.setEnabled(true);
+    await player.speakCue('ZOOM_OUT');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(adapter.playedBlobs).toHaveLength(1);
+
+    await player.replayLastCue();
+    expect(fetcher).toHaveBeenCalledTimes(1); // zero extra requests!
+    expect(adapter.playedBlobs).toHaveLength(2);
+  });
+
+  it('surfaces tap-to-play fallback when Safari rejects autoplay', async () => {
+    const fetcher = vi.fn(async () => ({
+      blob: new Blob(['wav-bytes'], { type: 'audio/wav' }),
+      model: 'gemini-3.8-flash-lite-tts',
+      latencyMs: 280,
+      phrase: 'Hold there.',
+    }));
+    const adapter = makeMockAdapter({ rejectAutoplay: true });
+    const player = createVoiceCuePlayer({ fetcher, adapter });
+
+    player.setEnabled(true);
+    await player.speakCue('HOLD_CLOSE');
+
+    expect(player.getState().status).toBe('tap-to-play');
+    expect(player.getState().lastPhrase).toBe('Hold there.');
+  });
+});
+
+describe('Prompt 4 Live Camera cover-crop alignment math', () => {
+  it('crops 16:9 landscape video to match a 4:3 reference identically to object-fit: cover', () => {
+    const crop = computeCoverCropRect(1920, 1080, 4 / 3);
+    expect(crop.sy).toBe(0);
+    expect(crop.sh).toBe(1080);
+    expect(crop.sw).toBeCloseTo(1440, 2);
+    expect(crop.sx).toBeCloseTo(240, 2);
+  });
+
+  it('crops 3:4 portrait video to match a 1:1 square reference evenly top/bottom', () => {
+    const crop = computeCoverCropRect(900, 1200, 1);
+    expect(crop.sx).toBe(0);
+    expect(crop.sw).toBe(900);
+    expect(crop.sh).toBe(900);
+    expect(crop.sy).toBe(150);
+  });
+});
